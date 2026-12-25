@@ -51,7 +51,7 @@ if (Test-TmgHealth $port) {
   $env:TMG_PORT = "$port"
   $serverLog = Join-Path ([IO.Path]::GetTempPath()) "tmg-server-$([guid]::NewGuid().ToString('N')).log"
   $errLog = "$serverLog.err"
-  $serverProcess = Start-Process -FilePath $node.Source `
+  $serverProcess = Start-Process -FilePath $node.Path `
     -ArgumentList "`"$serverEntry`"" `
     -WorkingDirectory $root -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput $serverLog -RedirectStandardError $errLog
