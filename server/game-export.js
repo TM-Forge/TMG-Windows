@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const zlib = require('zlib');
 
 const LINUX_RUNTIME_FILES = [
   'tma',
@@ -18,7 +19,6 @@ const LINUX_RUNTIME_FILES = [
   'libwidevinecdm.so',
   'manifest.json',
 ];
-
 const LINUX_RUNTIME_DIRS = ['WidevineCdm'];
 const WINDOWS_RUNTIME_FILES = [
   'content_shell.pak',
@@ -236,19 +236,91 @@ try {
   const installer = `@echo off\r\nsetlocal EnableExtensions\r\nset "SRC_DIR=%~dp0"\r\nif "%SRC_DIR:~-1%"=="\\" set "SRC_DIR=%SRC_DIR:~0,-1%"\r\nset "ROOT=%USERPROFILE%\\TMWorks"\r\nset "DEST=%ROOT%\\${slug}"\r\nif not exist "%SRC_DIR%\\${exeName}" (\r\n  echo install: ${exeName} not found\r\n  exit /b 1\r\n)\r\nif /I "%SRC_DIR%"=="%DEST%" exit /b 0\r\nif not exist "%ROOT%" mkdir "%ROOT%" >nul 2>nul\r\nif exist "%DEST%" rmdir /s /q "%DEST%"\r\nxcopy "%SRC_DIR%\\*" "%DEST%\\" /e /i /h /y /q >nul\r\nif errorlevel 1 exit /b 1\r\necho Installed ${slug} to: %DEST%\r\nexit /b 0\r\n`;
   return { ps, runner, installer };
 }
+
+
+function tarHeader(name, size, mode, type) {
+  const header = Buffer.alloc(512);
+  let prefix = '';
+  let shortName = name;
+  if (Buffer.byteLength(shortName) > 100) {
+    const split = shortName.lastIndexOf('/', Math.min(shortName.length - 1, 155));
+    if (split <= 0) throw new Error('Tar path is too long: ' + name);
+    prefix = shortName.slice(0, split);
+    shortName = shortName.slice(split + 1);
+  }
+  const write = (text, offset, length) => {
+    const bytes = Buffer.from(text, 'utf8');
+    if (bytes.length > length) throw new Error('Tar field overflow: ' + text);
+    bytes.copy(header, offset);
+  };
+  write(shortName, 0, 100);
+  write(mode.toString(8).padStart(7, '0') + '\0', 100, 8);
+  write('0000000\0', 108, 8);
+  write('0000000\0', 116, 8);
+  write(size.toString(8).padStart(11, '0') + '\0', 124, 12);
+  write(Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0', 136, 12);
+  header.fill(0x20, 148, 156);
+  write(type, 156, 1);
+  write('ustar\0', 257, 6);
+  write('00', 263, 2);
+  write('0000000\0', 329, 8);
+  write('0000000\0', 337, 8);
+  if (prefix) write(prefix, 345, 155);
+  let sum = 0;
+  for (const byte of header) sum += byte;
+  write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8);
+  return header;
+}
+
+function createTarGz(exportRoot, folderName, archive) {
+  const executable = new Set(['tma', 'run.sh', 'install.sh']);
+  const chunks = [];
+  const addEntry = (relative, fullPath, type, mode, size = 0) => {
+    chunks.push(tarHeader(relative + (type === '5' ? '/' : ''), size, mode, type));
+    if (type === '0') {
+      const data = fs.readFileSync(fullPath);
+      chunks.push(data);
+      const padding = (512 - (data.length % 512)) % 512;
+      if (padding) chunks.push(Buffer.alloc(padding));
+    }
+  };
+  const walk = (dir, relative) => {
+    addEntry(relative, dir, '5', 0o755);
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      const rel = relative + '/' + entry.name;
+      if (entry.isDirectory()) {
+        walk(fullPath, rel);
+      } else if (entry.isFile()) {
+        const local = rel.slice(folderName.length + 1);
+        const mode = executable.has(local) ? 0o755 : 0o644;
+        const size = fs.statSync(fullPath).size;
+        addEntry(rel, fullPath, '0', mode, size);
+      }
+    }
+  };
+  walk(path.join(exportRoot, folderName), folderName);
+  chunks.push(Buffer.alloc(1024));
+  const tar = Buffer.concat(chunks);
+  fs.writeFileSync(archive, zlib.gzipSync(tar, { level: 6 }));
+}
+
 function createArchive(exportRoot, folderName, platform) {
   const isWindows = process.platform === 'win32';
+  const tar = isWindows ? 'tar.exe' : 'tar';
   if (platform === 'linux') {
     const archive = path.join(exportRoot, folderName + '.tar.gz');
     fs.rmSync(archive, { force: true });
-    const result = spawnSync('tar', ['-czf', archive, '-C', exportRoot, folderName], { stdio: 'ignore', windowsHide: true });
-    return result.status === 0 && fs.existsSync(archive) ? archive : null;
+    createTarGz(exportRoot, folderName, archive);
+    return fs.existsSync(archive) ? archive : null;
   }
   const archive = path.join(exportRoot, folderName + '.zip');
   fs.rmSync(archive, { force: true });
   if (isWindows) {
     // Windows 10/11 ships bsdtar, which writes ZIP archives when the extension is .zip.
-    let result = spawnSync('tar.exe', ['-a', '-c', '-f', archive, '-C', exportRoot, folderName], {
+    let result = spawnSync(tar, ['-a', '-c', '-f', archive, '-C', exportRoot, folderName], {
       stdio: 'ignore', windowsHide: true
     });
     if (result.status === 0 && fs.existsSync(archive)) return archive;

@@ -38,27 +38,26 @@ try {
   }
   Write-Host "Using TMA-Windows runtime $((Get-Content -Raw (Join-Path $stage 'APP_VERSION') -ErrorAction SilentlyContinue).Trim())"
 
-  # Optional TMA-Linux runtime: enables Export Linux from Windows when a
-  # TMA-Linux release is available. Export Windows never depends on it.
-  try {
-    $linuxArchive = Join-Path $work 'tma-linux.tar.gz'
-    & (Join-Path $root 'scripts\fetch_github_release.ps1') `
-      -Repo 'TMA-Linux' -Pattern 'tma-linux-*.tar.gz' -Output $linuxArchive -Tag 'latest' | Out-Null
-    $linuxExtract = Join-Path $work 'tma-linux'
-    New-Item -ItemType Directory -Force -Path $linuxExtract | Out-Null
-    & tar.exe -xzf $linuxArchive -C $linuxExtract
-    if ($LASTEXITCODE -ne 0) { throw "tar extraction failed ($LASTEXITCODE)" }
-    $linuxBin = Get-ChildItem -LiteralPath $linuxExtract -Recurse -File |
-      Where-Object { $_.Name -eq 'tma' } | Select-Object -First 1
-    if (-not $linuxBin) { throw 'TMA-Linux release archive has no tma binary' }
-    $linuxStage = Join-Path $stage 'tma-linux'
-    New-Item -ItemType Directory -Force -Path $linuxStage | Out-Null
-    Copy-Item -Path (Join-Path $linuxBin.Directory.FullName '*') -Destination $linuxStage -Recurse -Force
-    Remove-Item -Force -LiteralPath (Join-Path $linuxStage 'install.sh') -ErrorAction SilentlyContinue
-    Write-Host 'Embedded TMA-Linux runtime for Export Linux'
-  } catch {
-    Write-Warning "TMA-Linux runtime not embedded (Export Linux unavailable): $($_.Exception.Message)"
+  Write-Host 'Fetching TMA-Linux runtime from GitHub Releases...'
+  $linuxArchive = Join-Path $work 'tma-linux.tar.gz'
+  & (Join-Path $root 'scripts\fetch_github_release.ps1') `
+    -Repo 'TMA-Linux' -Pattern 'tma-linux-*.tar.gz' -Output $linuxArchive -Tag 'latest' | Out-Null
+  $linuxExtract = Join-Path $work 'tma-linux'
+  New-Item -ItemType Directory -Force -Path $linuxExtract | Out-Null
+  & tar.exe -xzf $linuxArchive -C $linuxExtract
+  if ($LASTEXITCODE -ne 0) { throw "tar extraction failed ($LASTEXITCODE)" }
+  $linuxBin = Get-ChildItem -LiteralPath $linuxExtract -Recurse -File |
+    Where-Object { $_.Name -eq 'tma' } | Select-Object -First 1
+  if (-not $linuxBin) { throw 'TMA-Linux release archive has no tma binary' }
+  $linuxStage = Join-Path $stage 'tma-linux'
+  New-Item -ItemType Directory -Force -Path $linuxStage | Out-Null
+  Copy-Item -Path (Join-Path $linuxBin.Directory.FullName '*') -Destination $linuxStage -Recurse -Force
+  Remove-Item -Force -LiteralPath (Join-Path $linuxStage 'install.sh') -ErrorAction SilentlyContinue
+  if (-not (Test-Path -LiteralPath (Join-Path $linuxStage 'tma'))) {
+    throw 'staged TMA-Linux runtime is missing tma'
   }
+  $linuxVersion = (Get-Content -Raw (Join-Path $linuxStage 'APP_VERSION') -ErrorAction SilentlyContinue).Trim()
+  Write-Host "Using TMA-Linux runtime $linuxVersion (Export Linux)"
 
   Write-Host 'Copying TMG server, web UI, tools and bundled engines...'
   foreach ($dir in @('server', 'public', 'tool', 'TME', 'TSL')) {

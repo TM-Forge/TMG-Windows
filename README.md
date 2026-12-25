@@ -16,13 +16,13 @@ TMG-Windows รวมเซิร์ฟเวอร์โปรเจกต์ N
 - ควบคุม Spotify และตัวเล่นแบบฝัง
 - ใช้ shared TMA-Windows และ Widevine sidecar เมื่อมี
 - ทำงานที่ localhost พอร์ต `8652` (`TMG_PORT`)
-- Export เกมเป็น Windows package และ Linux package เมื่อมี runtime ที่ฝังมา
+- Export เกมเป็น Windows package และ Linux package ด้วย TMA runtime ที่ฝังมา
 
 ## ความต้องการ
 
 - Windows 10/11 x64
 - Node.js 18.17 ขึ้นไป
-- GitHub Actions `windows-latest` สำหรับ build/release หรือ release asset ของ TMA-Windows สำหรับ `.\build.ps1` ในเครื่อง
+- GitHub Actions `windows-latest` สำหรับ build/release หรือ release asset ของ TMA-Windows และ TMA-Linux สำหรับ `.\build.ps1` ในเครื่อง
 
 ## วิธีรัน
 
@@ -41,26 +41,26 @@ TMG-Windows รวมเซิร์ฟเวอร์โปรเจกต์ N
 
 ## build บน GitHub
 
-workflow ของ GitHub Actions จะติดตั้ง Node.js ดึง release asset ล่าสุดของ TMA-Windows โดยอัตโนมัติ แพ็ก TMG รอบ runtime นั้น แล้ว สร้าง release ไม่มีการ build Chromium ใน repo นี้
+workflow ของ GitHub Actions จะติดตั้ง Node.js ดึง release asset ล่าสุดของ TMA-Windows และ TMA-Linux โดยอัตโนมัติ แพ็ก TMG รอบ runtime เหล่านั้น แล้ว สร้าง release ไม่มีการ build Chromium ใน repo นี้
 
 - repository: `https://github.com/TM-Forge/TMG-Windows`
 - workflow: `.github/workflows/build-release.yml`
 - trigger: `workflow_dispatch` (สั่ง build เองผ่าน GitHub Actions)
 - asset ที่ได้: `tmg-windows-<version>.zip` พร้อม `.sha256`
 
-ในเครื่องสามารถใช้ `.\build.ps1` ซึ่งจะดึง TMA-Windows จาก release เมื่อไม่มี staged runtime
+ในเครื่องสามารถใช้ `.\build.ps1` ซึ่งจะดึง TMA-Windows และ TMA-Linux จาก release โดยอัตโนมัติ
 
 ## asset ของ release
 
 `tmg-windows-<version>.zip` มี bundle `tmg-<version>/` ที่รันได้ ประกอบด้วย:
 
 - TMA-Windows runtime (`tma.exe`, `content_shell.pak`, DLL, `locales/`, `WidevineCdm/` ถ้ามี)
-- `tma-linux/` สำหรับ Export Linux เมื่อมี release ของ TMA-Linux
+- `tma-linux/` สำหรับ Export Linux
 - `server/`, `public/`, `tool/`, `TME/`, `TSL/`
 - `run-tmg.bat`, `run-tmg.ps1`, `install.bat`, `install.ps1`
 - `APP_VERSION`, `LICENSE`, `api.json`, `tsl-api.json`, `favicon.svg`
 
-ในแอปสามารถใช้เมนู **Export → Export Windows / Export Linux** เพื่อ build เกมแล้วแพ็กเป็นโฟลเดอร์และไฟล์ archive ไว้ใน `exports/` ของโปรเจกต์ โดย Export Windows ใช้ TMA-Windows runtime ที่ฝังมาในตัว TMG
+ในแอปสามารถใช้เมนู **Export → Export Windows / Export Linux** เพื่อ build เกมแล้วแพ็กเป็นโฟลเดอร์และไฟล์ archive ไว้ใน `exports/` ของโปรเจกต์ โดยใช้ TMA runtime ที่ฝังมาในตัว TMG
 
 ## การตั้งค่า
 
@@ -73,11 +73,6 @@ workflow ของ GitHub Actions จะติดตั้ง Node.js ดึง 
 
 - [TMA-Linux](https://github.com/TM-Forge/TMA-Linux)
 - [TMA-Windows](https://github.com/TM-Forge/TMA-Windows)
-- [TMB-Linux](https://github.com/TM-Forge/TMB-Linux)
-- [TMG-Linux](https://github.com/TM-Forge/TMG-Linux)
-- [TML-Linux](https://github.com/TM-Forge/TML-Linux)
-- [TMS-Linux](https://github.com/TM-Forge/TMS-Linux)
-- [TMSystem](https://github.com/TM-Forge/TMSystem)
 
 ## สัญญาอนุญาต
 
