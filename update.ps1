@@ -1,0 +1,46 @@
+# Refresh the Node app inside an existing dist bundle without touching the
+# packed TMA runtime (run `.\pack.ps1` first).
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$root = $PSScriptRoot
+$version = (Get-Content -Raw (Join-Path $root 'APP_VERSION')).Trim()
+if (-not $version) { throw 'APP_VERSION is empty' }
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'node is required' }
+
+$distRoot = if ($env:TMOS_APP_OUTPUT_ROOT) {
+  Join-Path $env:TMOS_APP_OUTPUT_ROOT 'TMG'
+} else {
+  Join-Path $root 'dist'
+}
+$name = "tmg-$version"
+$stage = Join-Path $distRoot $name
+if (-not (Test-Path -LiteralPath $stage)) {
+  throw "$stage does not exist - run .\pack.ps1 first"
+}
+
+Write-Host "Updating the node app in $stage ..."
+foreach ($dir in @('server', 'public', 'tool', 'TME', 'TSL')) {
+  $target = Join-Path $stage $dir
+  if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
+  Copy-Item -Path (Join-Path $root $dir) -Destination $target -Recurse -Force
+}
+foreach ($stale in @('TME\.git', 'TME\website', 'TME\TSL', 'TME\node_modules', 'TSL\.git', 'TSL\website')) {
+  Remove-Item -Recurse -Force -LiteralPath (Join-Path $stage $stale) -ErrorAction SilentlyContinue
+}
+foreach ($file in @('APP_VERSION', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
+                    'run-tmg.ps1', 'run-tmg.bat', 'install.ps1', 'install.bat')) {
+  Copy-Item -Force -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file)
+}
+Copy-Item -Force -LiteralPath (Join-Path $root 'public\favicon.svg') -Destination (Join-Path $stage 'favicon.svg')
+
+& node (Join-Path $root 'scripts\inline_app_branding.cjs') $stage tmg
+if ($LASTEXITCODE -ne 0) { throw 'inline branding failed' }
+
+$zip = Join-Path $distRoot "$name.zip"
+if (Test-Path -LiteralPath $zip) { Remove-Item -Force -LiteralPath $zip }
+Compress-Archive -LiteralPath $stage -DestinationPath $zip -Force
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+Set-Content -LiteralPath "$zip.sha256" -Value "$hash  $name.zip" -Encoding ascii
+Write-Host "  zip        $zip"
+Write-Host '  node app synced, TMA runtime untouched'
