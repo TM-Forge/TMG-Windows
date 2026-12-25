@@ -13,7 +13,7 @@ TMG-Windows รวมเซิร์ฟเวอร์โปรเจกต์ N
 - สร้าง/เปิด/ตั้งค่าโปรเจกต์ มี file explorer และเทมเพลต TME/TSL ในตัว
 - เครื่องมือ Pixel editor, Tile map และ Tileset
 - Profiler วัด FPS, CPU, RAM และเวลาแยกตามฟังก์ชัน (GPU telemetry แสดงเมื่อมีข้อมูลจากระบบ)
-- ใช้ shared TMA-Windows และ Widevine sidecar เมื่อมี
+- ใช้ shared TMA-Windows
 - ทำงานที่ localhost พอร์ต `8652` (`TMG_PORT`)
 - Export เกมเป็น Windows package และ Linux package ด้วย TMA runtime ที่ฝังมา
 
@@ -53,7 +53,7 @@ workflow ของ GitHub Actions จะติดตั้ง Node.js ดึง 
 
 `tmg-windows-<version>.zip` มี bundle `tmg-<version>/` ที่รันได้ ประกอบด้วย:
 
-- TMA-Windows runtime (`tma.exe`, `content_shell.pak`, DLL, `locales/`, `WidevineCdm/` ถ้ามี)
+- TMA-Windows runtime (`tma.exe`, `content_shell.pak`, DLL, `locales/` ถ้ามี)
 - `tma-linux/` สำหรับ Export Linux
 - `server/`, `public/`, `tool/`, `TME/`, `TSL/`
 - `run-tmg.bat`, `run-tmg.ps1`, `install.bat`, `install.ps1`

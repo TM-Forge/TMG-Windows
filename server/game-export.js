@@ -16,10 +16,8 @@ const LINUX_RUNTIME_FILES = [
   'snapshot_blob.bin',
   'v8_context_snapshot.bin',
   'libvulkan.so.1',
-  'libwidevinecdm.so',
-  'manifest.json',
 ];
-const LINUX_RUNTIME_DIRS = ['WidevineCdm'];
+const LINUX_RUNTIME_DIRS = [];
 const WINDOWS_RUNTIME_FILES = [
   'content_shell.pak',
   'icudtl.dat',
@@ -31,10 +29,8 @@ const WINDOWS_RUNTIME_FILES = [
   'vk_swiftshader.dll',
   'vk_swiftshader_icd.json',
   'vulkan-1.dll',
-  'manifest.json',
-  'libwidevinecdm.dll',
 ];
-const WINDOWS_RUNTIME_DIRS = ['locales', 'WidevineCdm'];
+const WINDOWS_RUNTIME_DIRS = ['locales'];
 
 function sanitizeName(value) {
   const raw = String(value || '').trim();
