@@ -30,6 +30,8 @@ TMG-Windows รวมเซิร์ฟเวอร์โปรเจกต์ N
 & "$env:USERPROFILE\TMWorks\tmg\run-tmg.bat"
 ```
 
+`install.bat` / `install.ps1` จะสร้างทางลัด `TMG.lnk` ไว้บน Desktop และใน Start Menu ชี้ไปที่ `run-tmg.bat` ของโฟลเดอร์ที่ติดตั้ง
+
 หรือรันจากโฟลเดอร์ bundle โดยตรง:
 
 ```powershell
