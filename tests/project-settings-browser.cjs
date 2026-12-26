@@ -30,13 +30,14 @@ test('Build Settings saves files and folders; Explorer hides TSL; right-click an
     assert.match(await page.evaluate(`document.querySelector('.context-menu').textContent`),/Rename/,'custom Explorer context menu stays usable');
     await page.evaluate(`document.body.click();document.querySelector('.menu-item[data-menu="file"]').click();document.querySelector('[data-action="project-settings"]').click()`);
     await page.waitFor(`document.querySelector('#project-settings [data-action="save"]')?.disabled===false`);
-    await page.evaluate(`document.getElementById('build-excludes').value='art/source'+String.fromCharCode(10)+'tools'+String.fromCharCode(10)+'notes.txt';document.querySelector('#project-settings [data-action="save"]').click()`);
+    await page.evaluate(`document.getElementById('build-excludes').value='art/source'+String.fromCharCode(10)+'tools'+String.fromCharCode(10)+'notes.txt';document.getElementById('build-studio-name').value='Studio Name';document.querySelector('#project-settings [data-action="save"]').click()`);
     await page.waitFor(`document.querySelector('.project-settings-status').textContent==='Saved to .tmeconfig.'`);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(project,'.tmeconfig'),'utf8')),{exclude:['art/source','tools','notes.txt'],custom:{keep:true}});
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(project,'.tmeconfig'),'utf8')),{exclude:['art/source','tools','notes.txt'],custom:{keep:true},native:{studioName:'Studio Name'}});
     assert.equal(await page.evaluate(`document.querySelector('.project-settings-folders')===null && document.querySelector('.project-settings-nav')===null`),true,'settings only shows the exclusion field and save controls');
     const screenshot=await page.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync('/tmp/tmg-build-settings.png',Buffer.from(screenshot.data,'base64'));
     await page.evaluate(`document.querySelector('#project-settings .modal-close').click();handleMenuAction('project-settings')`);
     await page.waitFor(`document.getElementById('build-excludes')?.value.split(String.fromCharCode(10)).join(',')==='art/source,tools,notes.txt'`);
+    assert.equal(await page.evaluate(`document.getElementById('build-studio-name').value`),'Studio Name');
     await page.evaluate(`document.getElementById('build-excludes').value='../outside';document.querySelector('#project-settings [data-action="save"]').click()`);
     await page.waitFor(`document.querySelector('.project-settings-status.error')?.textContent.includes('project-relative')`);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(project,'.tmeconfig'),'utf8')).exclude,['art/source','tools','notes.txt']);

@@ -42,6 +42,27 @@ function slugFor(value) {
   return sanitizeName(value).toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'game';
 }
 
+function readStudioName(projectDir) {
+  try {
+    const file = path.join(projectDir, '.tmeconfig');
+    if (!fs.existsSync(file)) return 'Time And Time Studio';
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const raw = config?.native?.studioName;
+    if (typeof raw !== 'string') return 'Time And Time Studio';
+    const value = raw.trim();
+    if (!value || value === '.' || value === '..' || /[\\/\0\r\n]/.test(value)) return 'Time And Time Studio';
+    return value;
+  } catch { return 'Time And Time Studio'; }
+}
+
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
+function batchSafe(value) {
+  return String(value).replace(/%/g, '%%');
+}
+
 function copyIfExists(source, destination) {
   if (!fs.existsSync(source)) return false;
   fs.mkdirSync(path.dirname(destination), { recursive: true });
@@ -142,7 +163,7 @@ server.listen(0, '127.0.0.1', () => {
 `;
 }
 
-function windowsLauncherSource(slug, exeName) {
+function windowsLauncherSource(slug, exeName, studioName) {
   const ps = `$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $gameDir = [IO.Path]::GetFullPath((Join-Path $root 'game'))
@@ -229,7 +250,7 @@ try {
 }
 `;
   const runner = `@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0launch.ps1"\r\nexit /b %errorlevel%\r\n`;
-  const installer = `@echo off\r\nsetlocal EnableExtensions\r\nset "SRC_DIR=%~dp0"\r\nif "%SRC_DIR:~-1%"=="\\" set "SRC_DIR=%SRC_DIR:~0,-1%"\r\nset "ROOT=%USERPROFILE%\\TMWorks"\r\nset "DEST=%ROOT%\\${slug}"\r\nif not exist "%SRC_DIR%\\${exeName}" (\r\n  echo install: ${exeName} not found\r\n  exit /b 1\r\n)\r\nif /I "%SRC_DIR%"=="%DEST%" exit /b 0\r\nif not exist "%ROOT%" mkdir "%ROOT%" >nul 2>nul\r\nif exist "%DEST%" rmdir /s /q "%DEST%"\r\nxcopy "%SRC_DIR%\\*" "%DEST%\\" /e /i /h /y /q >nul\r\nif errorlevel 1 exit /b 1\r\necho Installed ${slug} to: %DEST%\r\nexit /b 0\r\n`;
+  const installer = `@echo off\r\nsetlocal EnableExtensions\r\nset "SRC_DIR=%~dp0"\r\nif "%SRC_DIR:~-1%"=="\\" set "SRC_DIR=%SRC_DIR:~0,-1%"\r\nset "ROOT=%USERPROFILE%\\${batchSafe(studioName)}"\r\nif defined TMFORGE_GAMES_ROOT set "ROOT=%TMFORGE_GAMES_ROOT%"\r\nset "DEST=%ROOT%\\${slug}"\r\nif not exist "%SRC_DIR%\\${exeName}" (\r\n  echo install: ${exeName} not found\r\n  exit /b 1\r\n)\r\nif /I "%SRC_DIR%"=="%DEST%" exit /b 0\r\nif not exist "%ROOT%" mkdir "%ROOT%" >nul 2>nul\r\nif exist "%DEST%" rmdir /s /q "%DEST%"\r\nxcopy "%SRC_DIR%\\*" "%DEST%\\" /e /i /h /y /q >nul\r\nif errorlevel 1 exit /b 1\r\necho Installed ${slug} to: %DEST%\r\nexit /b 0\r\n`;
   return { ps, runner, installer };
 }
 
@@ -354,6 +375,7 @@ function exportGame(projectPath, platform, options = {}) {
   const outDir = path.join(exportRoot, folderName);
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
+  const studioName = readStudioName(project);
 
   const log = typeof options.onLog === 'function' ? options.onLog : () => {};
   const gameDir = path.join(outDir, 'game');
@@ -382,7 +404,7 @@ function exportGame(projectPath, platform, options = {}) {
     const runner = `#!/usr/bin/env bash\nset -euo pipefail\nHERE="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"\nexec node "$HERE/launch.cjs" "$@"\n`;
     fs.writeFileSync(path.join(outDir, 'run.sh'), runner);
     fs.chmodSync(path.join(outDir, 'run.sh'), 0o755);
-    const install = `#!/usr/bin/env bash\nset -euo pipefail\nAPP_NAME="${slug}"\nSRC_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"\nROOT="\${TMWORKS_ROOT:-$HOME/TMWorks}"\nDEST="$ROOT/$APP_NAME"\nmkdir -p -- "$ROOT"\nrm -rf -- "$DEST"\ncp -a -- "$SRC_DIR/." "$DEST/"\nprintf 'ติดตั้ง %s แล้วที่: %s\\n' "$APP_NAME" "$DEST"\nprintf 'รันได้ด้วย: %s\\n' "$DEST/run.sh"\n`;
+    const install = `#!/usr/bin/env bash\nset -euo pipefail\nAPP_NAME="${slug}"\nSTUDIO_NAME=${shellQuote(studioName)}\nSRC_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"\nROOT="\${TMFORGE_GAMES_ROOT:-$HOME/$STUDIO_NAME}"\nDEST="$ROOT/$APP_NAME"\nmkdir -p -- "$ROOT"\nrm -rf -- "$DEST"\ncp -a -- "$SRC_DIR/." "$DEST/"\nprintf 'ติดตั้ง %s แล้วที่: %s\\n' "$APP_NAME" "$DEST"\nprintf 'รันได้ด้วย: %s\\n' "$DEST/run.sh"\n`;
     fs.writeFileSync(path.join(outDir, 'install.sh'), install);
     fs.chmodSync(path.join(outDir, 'install.sh'), 0o755);
     executable = path.join(outDir, 'tma');
@@ -406,7 +428,7 @@ function exportGame(projectPath, platform, options = {}) {
     }
     const exeName = name + '.exe';
     fs.copyFileSync(tmaExe, path.join(outDir, exeName));
-    const launchers = windowsLauncherSource(slug, exeName);
+    const launchers = windowsLauncherSource(slug, exeName, studioName);
     fs.writeFileSync(path.join(outDir, 'launch.ps1'), launchers.ps);
     fs.writeFileSync(path.join(outDir, 'run.bat'), launchers.runner);
     fs.writeFileSync(path.join(outDir, 'install.bat'), launchers.installer);

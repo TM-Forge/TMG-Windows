@@ -31,6 +31,7 @@ function mkProject(base, name) {
   fs.writeFileSync(path.join(project, 'dist/game.js'), 'console.log("game");');
   fs.writeFileSync(path.join(project, 'dist/style.css'), 'body{margin:0}');
   fs.writeFileSync(path.join(project, 'dist/assets/hero.png'), 'png');
+  fs.writeFileSync(path.join(project, '.tmeconfig'), JSON.stringify({ native: { studioName: 'Studio Name' } }));
   return project;
 }
 
@@ -94,7 +95,8 @@ test('exports a Windows game with renamed TMA .exe and Windows launch/install sc
   assert.match(ps1, /space-game/);
   assert.match(ps1, /`r`n/);
   const install = fs.readFileSync(path.join(result.directory, 'install.bat'), 'utf8');
-  assert.match(install, /TMWorks/);
+  assert.match(install, /Studio Name/);
+  assert.match(install, /TMFORGE_GAMES_ROOT/);
   assert.match(install, /space-game/);
 });
 

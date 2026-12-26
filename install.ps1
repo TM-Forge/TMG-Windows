@@ -1,11 +1,11 @@
-﻿# Install TMG into %USERPROFILE%\TMWorks\tmg, replacing any previous copy.
+﻿# Install TMG into %USERPROFILE%\TM-Forge\tmg, replacing any previous copy.
 # Also creates Desktop and Start Menu shortcuts for the installed app.
 $ErrorActionPreference = 'Stop'
 
 $appName = 'tmg'
 $appTitle = 'TMG'
 $source = $PSScriptRoot
-$root = if ($env:TMWORKS_ROOT) { $env:TMWORKS_ROOT } else { Join-Path $env:USERPROFILE 'TMWorks' }
+$root = if ($env:TMFORGE_ROOT) { $env:TMFORGE_ROOT } else { Join-Path $env:USERPROFILE 'TM-Forge' }
 $dest = Join-Path $root $appName
 
 if (-not (Test-Path -LiteralPath (Join-Path $source 'tma.exe'))) {

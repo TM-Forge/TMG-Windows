@@ -21,10 +21,10 @@ namespace TmgSetup
 
         public static string DefaultInstallDir()
         {
-            string root = Environment.GetEnvironmentVariable("TMWORKS_ROOT");
+            string root = Environment.GetEnvironmentVariable("TMFORGE_ROOT");
             if (String.IsNullOrEmpty(root))
             {
-                root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "TMWorks");
+                root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "TM-Forge");
             }
             return Path.Combine(root, "tmg");
         }

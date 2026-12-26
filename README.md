@@ -26,14 +26,14 @@ TMG-Windows รวมเซิร์ฟเวอร์โปรเจกต์ N
 ## วิธีรัน
 
 ```powershell
-.\tmg-windows-1.0.0-setup.exe   # setup .exe ติดตั้งลงเครื่อง (ค่าเริ่มต้น %USERPROFILE%\TMWorks\tmg)
+.\tmg-windows-1.0.0-setup.exe   # setup .exe ติดตั้งลงเครื่อง (ค่าเริ่มต้น %USERPROFILE%\TM-Forge\tmg)
 ```
 
 หรือใช้ตัว zip/สคริปต์:
 
 ```powershell
-.\install.bat          # ติดตั้งไปที่ %USERPROFILE%\TMWorks\tmg และแทนที่ของเดิมถ้ามีอยู่แล้ว
-& "$env:USERPROFILE\TMWorks\tmg\run-tmg.bat"
+.\install.bat          # ติดตั้งไปที่ %USERPROFILE%\TM-Forge\tmg และแทนที่ของเดิมถ้ามีอยู่แล้ว
+& "$env:USERPROFILE\TM-Forge\tmg\run-tmg.bat"
 ```
 
 `tmg-windows-<version>-setup.exe` เป็น installer เดียวที่ฝัง payload zip ไว้ข้างใน: เลือกโฟลเดอร์ติดตั้งได้ สร้างทางลัด `TMG.lnk` บน Desktop และ Start Menu และเปิด TMG ได้หลังติดตั้ง (รองรับ `setup.exe /S /no-shortcuts` สำหรับติดตั้งเงียบ) ส่วน `install.bat` / `install.ps1` ยังใช้ได้เหมือนเดิม

@@ -45,6 +45,9 @@ test('project file APIs and build settings enforce the active root and symbolic-
     fs.writeFileSync(path.join(project,'.tmeconfig'),JSON.stringify({exclude:[],custom:{keep:true}}));
     const saved=await api('/api/project/build-config',{project,exclude:['art/source/','tools','tools']});
     assert.equal(saved.status,200); assert.deepEqual(saved.data.config,{exclude:['art/source','tools'],custom:{keep:true}});
+    const withStudio=await api('/api/project/build-config',{project,exclude:['art/source'],studioName:'My Studio'});
+    assert.equal(withStudio.status,200); assert.deepEqual(withStudio.data.config.native,{studioName:'My Studio'});
+    assert.equal((await api('/api/project/build-config',{project,exclude:['art/source'],studioName:'../bad'})).status,400);
     const original=fs.readFileSync(path.join(project,'.tmeconfig'),'utf8');
     for(const exclude of [['../outside'],['/tmp'],['.'],['tools/**']]) assert.equal((await api('/api/project/build-config',{project,exclude})).status,400);
     assert.equal(fs.readFileSync(path.join(project,'.tmeconfig'),'utf8'),original);

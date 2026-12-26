@@ -6,3 +6,7 @@
 .project-settings-modal textarea:focus{outline:none;border-color:var(--accent)}
 .project-settings-status{font-size:11px;min-height:18px;margin-top:10px;color:var(--text-secondary)}
 .project-settings-status.error{color:var(--error)}
+
+.project-settings-modal input[type="text"]{display:block;box-sizing:border-box;width:100%;padding:8px 10px;background:var(--bg-input);color:var(--text-primary);font:12px 'JetBrains Mono',monospace;border:1px solid var(--border-dark);user-select:text}
+.project-settings-modal input[type="text"]:focus{outline:none;border-color:var(--accent)}
+.project-settings-hint{font-size:11px;line-height:1.5;color:var(--text-muted);margin:-2px 0 12px}

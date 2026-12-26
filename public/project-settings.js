@@ -11,9 +11,10 @@
     if (document.getElementById('project-settings')) return;
     const project = window.currentProjectPath || '';
     const overlay = document.createElement('div'); overlay.id = 'project-settings'; overlay.className = 'modal-overlay solid';
-    overlay.innerHTML = `<section class="modal project-settings-modal" role="dialog" aria-modal="true" aria-labelledby="build-settings-title"><header class="modal-header"><span class="modal-title" id="build-settings-title">Build Settings</span><button class="modal-close" aria-label="Close">×</button></header><div class="modal-body"><div class="project-settings-path"></div><p>Skip these files or folders when building your game. Enter one project-relative path per line.</p><label for="build-excludes">Excluded files and folders</label><textarea id="build-excludes" spellcheck="false" placeholder="art/source&#10;notes.txt"></textarea><div class="project-settings-status" role="status">Loading…</div></div><footer class="modal-footer"><button class="modal-btn" data-action="cancel">Cancel</button><button class="modal-btn primary" data-action="save" disabled>Save Settings</button></footer></section>`;
+    overlay.innerHTML = `<section class="modal project-settings-modal" role="dialog" aria-modal="true" aria-labelledby="build-settings-title"><header class="modal-header"><span class="modal-title" id="build-settings-title">Build Settings</span><button class="modal-close" aria-label="Close">×</button></header><div class="modal-body"><div class="project-settings-path"></div><p>Skip these files or folders when building your game and set the Studio Name used by exported game installers.</p><label for="build-studio-name">Studio Name</label><input id="build-studio-name" type="text" spellcheck="false" placeholder="Time And Time Studio"><p class="project-settings-hint">Exported games install under <code>%USERPROFILE%\&lt;Studio Name&gt;\&lt;name&gt;</code> on Windows and <code>~/&lt;Studio Name&gt;/&lt;name&gt;</code> on Linux.</p><label for="build-excludes">Excluded files and folders</label><textarea id="build-excludes" spellcheck="false" placeholder="art/source&#10;notes.txt"></textarea><div class="project-settings-status" role="status">Loading…</div></div><footer class="modal-footer"><button class="modal-btn" data-action="cancel">Cancel</button><button class="modal-btn primary" data-action="save" disabled>Save Settings</button></footer></section>`;
     document.body.appendChild(overlay);
     const input = overlay.querySelector('textarea');
+    const studioInput = overlay.querySelector('#build-studio-name');
     const status = overlay.querySelector('.project-settings-status'), save = overlay.querySelector('[data-action="save"]');
     const before = document.activeElement;
     overlay.querySelector('.project-settings-path').textContent = project || 'No project open';
@@ -23,7 +24,7 @@
     async function submit() {
       save.disabled = true; show('Saving…');
       try {
-        const data = await request('/api/project/build-config', { project, exclude: exclusions() });
+        const data = await request('/api/project/build-config', { project, exclude: exclusions(), studioName: studioInput.value.trim() });
         if (!overlay.isConnected) return;
         input.value = data.config.exclude.join('\n'); show('Saved to .tmeconfig.');
         window.refreshExplorer?.();
@@ -46,7 +47,9 @@
       try {
         const data = await request('/api/project/build-config?project=' + encodeURIComponent(project));
         if (!overlay.isConnected) return;
-        input.value = data.config.exclude.join('\n'); save.disabled = false;
+        input.value = data.config.exclude.join('\n');
+        studioInput.value = data.config.native?.studioName || '';
+        save.disabled = false;
         show(data.warning || 'Stored in .tmeconfig.', !!data.warning);
         input.focus();
       } catch (error) { if (overlay.isConnected) show(error.message, true); }
