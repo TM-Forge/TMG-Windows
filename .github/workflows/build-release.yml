@@ -35,7 +35,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content -Raw APP_VERSION).Trim()
-          $setup = Join-Path $env:TMOS_APP_OUTPUT_ROOT "TMG\tmg-windows-$version-setup.exe"
+          $setup = Join-Path (Join-Path $env:TMOS_APP_OUTPUT_ROOT 'TMG') "tmg-windows-$version-setup.exe"
           if (-not (Test-Path -LiteralPath $setup)) { throw "setup installer missing: $setup" }
           $root = Join-Path $env:RUNNER_TEMP "tmg-setup-test"
           if (Test-Path -LiteralPath $root) { Remove-Item -Recurse -Force -LiteralPath $root }
@@ -58,7 +58,7 @@ jobs:
           Copy-Item -Force -LiteralPath $src "tmg-windows-$version.zip"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "tmg-windows-$version.zip").Hash.ToLowerInvariant()
           Set-Content -LiteralPath "tmg-windows-$version.zip.sha256" -Value "$hash  tmg-windows-$version.zip" -Encoding ascii
-          $setupSrc = Join-Path $env:TMOS_APP_OUTPUT_ROOT "TMG	mg-windows-$version-setup.exe"
+          $setupSrc = Join-Path (Join-Path $env:TMOS_APP_OUTPUT_ROOT 'TMG') "tmg-windows-$version-setup.exe"
           if (-not (Test-Path -LiteralPath $setupSrc)) { throw "TMG setup installer missing: $setupSrc" }
           Copy-Item -Force -LiteralPath $setupSrc "tmg-windows-$version-setup.exe"
           $setupHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "tmg-windows-$version-setup.exe").Hash.ToLowerInvariant()
