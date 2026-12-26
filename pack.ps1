@@ -36,7 +36,13 @@ try {
   if (-not (Test-Path -LiteralPath (Join-Path $stage 'tma.exe'))) {
     throw 'staged TMA-Windows runtime is missing tma.exe'
   }
-  Write-Host "Using TMA-Windows runtime $((Get-Content -Raw (Join-Path $stage 'APP_VERSION') -ErrorAction SilentlyContinue).Trim())"
+  $windowsVersionFile = Join-Path $stage 'APP_VERSION'
+  $windowsVersion = if (Test-Path -LiteralPath $windowsVersionFile) {
+    (Get-Content -Raw -LiteralPath $windowsVersionFile).Trim()
+  } else {
+    'latest'
+  }
+  Write-Host "Using TMA-Windows runtime $windowsVersion"
 
   Write-Host 'Fetching TMA-Linux runtime from GitHub Releases...'
   $linuxArchive = Join-Path $work 'tma-linux.tar.gz'
