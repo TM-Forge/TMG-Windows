@@ -56,7 +56,12 @@ try {
   if (-not (Test-Path -LiteralPath (Join-Path $linuxStage 'tma'))) {
     throw 'staged TMA-Linux runtime is missing tma'
   }
-  $linuxVersion = (Get-Content -Raw (Join-Path $linuxStage 'APP_VERSION') -ErrorAction SilentlyContinue).Trim()
+  $linuxVersionFile = Join-Path $linuxStage 'APP_VERSION'
+  $linuxVersion = if (Test-Path -LiteralPath $linuxVersionFile) {
+    (Get-Content -Raw -LiteralPath $linuxVersionFile).Trim()
+  } else {
+    'latest'
+  }
   Write-Host "Using TMA-Linux runtime $linuxVersion (Export Linux)"
 
   Write-Host 'Copying TMG server, web UI, tools and bundled engines...'
