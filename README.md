@@ -26,11 +26,17 @@ TMG-Windows รวมเซิร์ฟเวอร์โปรเจกต์ N
 ## วิธีรัน
 
 ```powershell
+.\tmg-windows-1.0.0-setup.exe   # setup .exe ติดตั้งลงเครื่อง (ค่าเริ่มต้น %USERPROFILE%\TMWorks\tmg)
+```
+
+หรือใช้ตัว zip/สคริปต์:
+
+```powershell
 .\install.bat          # ติดตั้งไปที่ %USERPROFILE%\TMWorks\tmg และแทนที่ของเดิมถ้ามีอยู่แล้ว
 & "$env:USERPROFILE\TMWorks\tmg\run-tmg.bat"
 ```
 
-`install.bat` / `install.ps1` จะสร้างทางลัด `TMG.lnk` ไว้บน Desktop และใน Start Menu ชี้ไปที่ `run-tmg.bat` ของโฟลเดอร์ที่ติดตั้ง
+`tmg-windows-<version>-setup.exe` เป็น installer เดียวที่ฝัง payload zip ไว้ข้างใน: เลือกโฟลเดอร์ติดตั้งได้ สร้างทางลัด `TMG.lnk` บน Desktop และ Start Menu และเปิด TMG ได้หลังติดตั้ง (รองรับ `setup.exe /S /no-shortcuts` สำหรับติดตั้งเงียบ) ส่วน `install.bat` / `install.ps1` ยังใช้ได้เหมือนเดิม
 
 หรือรันจากโฟลเดอร์ bundle โดยตรง:
 
@@ -47,7 +53,7 @@ workflow ของ GitHub Actions จะติดตั้ง Node.js ดึง 
 - repository: `https://github.com/TM-Forge/TMG-Windows`
 - workflow: `.github/workflows/build-release.yml`
 - trigger: `workflow_dispatch` (สั่ง build เองผ่าน GitHub Actions)
-- asset ที่ได้: `tmg-windows-<version>.zip` พร้อม `.sha256`
+- asset ที่ได้: `tmg-windows-<version>-setup.exe`, `tmg-windows-<version>.zip` พร้อม `.sha256`
 
 ในเครื่องสามารถใช้ `.\build.ps1` ซึ่งจะดึง TMA-Windows และ TMA-Linux จาก release โดยอัตโนมัติ
 
@@ -59,6 +65,7 @@ workflow ของ GitHub Actions จะติดตั้ง Node.js ดึง 
 - `tma-linux/` สำหรับ Export Linux
 - `server/`, `public/`, `tool/`, `TME/`, `TSL/`
 - `run-tmg.bat`, `run-tmg.ps1`, `install.bat`, `install.ps1`
+- release asset `tmg-windows-<version>-setup.exe` สำหรับติดตั้งลงเครื่องโดยตรง
 - `APP_VERSION`, `LICENSE`, `api.json`, `tsl-api.json`, `favicon.svg`
 
 ในแอปสามารถใช้เมนู **Export → Export Windows / Export Linux** เพื่อ build เกมแล้วแพ็กเป็นโฟลเดอร์และไฟล์ archive ไว้ใน `exports/` ของโปรเจกต์ โดยใช้ TMA runtime ที่ฝังมาในตัว TMG

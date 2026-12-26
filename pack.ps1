@@ -93,11 +93,20 @@ try {
   $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
   Set-Content -LiteralPath "$zip.sha256" -Value "$hash  $name.zip" -Encoding ascii
 
+  $setup = Join-Path $distRoot "tmg-windows-$version-setup.exe"
+  Write-Host 'Building Windows setup installer...'
+  & (Join-Path $root 'scripts\build-installer.ps1') -PayloadZip $zip -OutFile $setup
+  if ($LASTEXITCODE -ne 0) { throw "installer build failed ($LASTEXITCODE)" }
+  $setupHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
+  Set-Content -LiteralPath "$setup.sha256" -Value "$setupHash  tmg-windows-$version-setup.exe" -Encoding ascii
+
   Write-Host ''
   Write-Host '==> pack finished'
   Write-Host "  bundle     $stage"
   Write-Host "  zip        $zip"
   Write-Host "  sha256     $zip.sha256"
+  Write-Host "  setup      $setup"
+  Write-Host "  setup sha  $setup.sha256"
 } finally {
   if (Test-Path -LiteralPath $work) { Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue }
 }
