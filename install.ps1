@@ -5,6 +5,10 @@ $ErrorActionPreference = 'Stop'
 $appName = 'tmg'
 $appTitle = 'TMG'
 $source = $PSScriptRoot
+if ((Test-Path -LiteralPath (Join-Path $source 'setup.exe')) -and $env:TMFORGE_CLI_INSTALL -ne '1') {
+  $setupProc = Start-Process -FilePath (Join-Path $source 'setup.exe') -Wait -PassThru
+  exit $setupProc.ExitCode
+}
 $root = if ($env:TMFORGE_ROOT) { $env:TMFORGE_ROOT } else { Join-Path $env:USERPROFILE 'TM-Forge' }
 $dest = Join-Path $root $appName
 

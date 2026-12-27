@@ -8,7 +8,7 @@ $root = Split-Path -Parent $PSScriptRoot
 if (-not (Test-Path -LiteralPath $Bundle -PathType Container)) { throw "verify_bundle: bundle not found: $Bundle" }
 $runtimeVersion = (Get-Content -Raw (Join-Path $root 'RUNTIME_VERSION')).Trim()
 $required = @(
-  'run-tmg.bat', 'run-tmg.ps1', 'install.bat', 'install.ps1',
+  'run-tmg.bat', 'run-tmg.ps1', 'install.bat', 'install.ps1', 'setup.exe',
   'tma.exe', 'node.exe', 'node-linux', 'tmg-microphone.exe', 'vulkan-1.dll', 'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'NODE_VERSION', 'RUNTIME_VERSION', 'APP_VERSION',
   'server\server.js', 'server\native\export.js', 'server\native\apksign.js',
   'public\lang\tmg.en', 'public\lang\tmg.th',
@@ -17,6 +17,7 @@ $required = @(
   'TME\tme\templates\web\_font\kanit.png', 'TME\tme\templates\web\_font\kanit.js',
   'tma-linux\tma',
   "runtimes\$runtimeVersion\tmr-linux",
+  "runtimes\$runtimeVersion\tmr-linux-setup",
   "runtimes\$runtimeVersion\tmr-windows.exe",
   "runtimes\$runtimeVersion\tmr-windows-setup.exe",
   "runtimes\$runtimeVersion\tmr-android-template.apk",

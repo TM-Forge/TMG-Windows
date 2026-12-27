@@ -15,7 +15,7 @@ TMG-Windows รวมเซิร์ฟเวอร์โปรเจกต์ N
 - Profiler วัด FPS, CPU, RAM, GPU และเวลาแยกตามฟังก์ชัน
 - ใช้ shared TMA-Windows
 - ทำงานที่ localhost พอร์ต `8652` (`TMG_PORT`)
-- Export เกมเป็น Windows package, Linux package, Web และ Native (Windows `.exe` + `setup.exe`, Linux Wayland, Android `.apk`) ด้วย runtime/template ที่ฝังมา
+- Export เกมเป็น Windows package, Linux package, Web และ Native (Windows `.exe` + TME/TSL `setup.exe`, Linux Wayland + TME/TSL `setup`, Android `.apk`) ด้วย runtime/template ที่ฝังมา
 - ตั้งค่า **Studio Name** ใน Project Settings เพื่อกำหนดโฟลเดอร์ติดตั้งของเกมที่ export
 - ภาษาไทย/อังกฤษใน UI (สลับได้ที่ File → TMG Settings… → Display language)
 - Push to GitHub / Revert commit (ต้องใช้อินเทอร์เน็ตและ Git)
@@ -44,11 +44,12 @@ Sound Tool อัดเสียงผ่าน server-side native capture (ไ�
 ## วิธีรัน
 
 ```powershell
-.\install.bat          # ติดตั้ง TMG ไปที่ %USERPROFILE%\TM-Forge\tmg และแทนที่ของเดิมถ้ามีอยู่แล้ว
+.\setup.exe            # ตัวติดตั้ง TME/TSL บน TMR (หน้าตาแบบ TMG/TMA)
+.\install.bat          # โหมด CLI (หรือตั้ง TMFORGE_CLI_INSTALL=1) ติดตั้งไปที่ %USERPROFILE%\TM-Forge\tmg
 & "$env:USERPROFILE\TM-Forge\tmg\run-tmg.bat"
 ```
 
-`install.bat` / `install.ps1` ใช้ติดตั้ง TMG ลงเครื่องและสร้างทางลัด `TMG.lnk` บน Desktop และ Start Menu ส่วน `setup` (.bat/.ps1) เป็นตัวติดตั้งของ **เกมที่ export ออกมา** จาก TMG ไม่ใช่ของตัวแอป TMG
+`setup.exe` คือตัวติดตั้ง TMG ที่วาดด้วย TME/TSL บน TMR (หน้าตาแบบ TMG/TMA) และสร้างทางลัด `TMG.lnk` บน Desktop และ Start Menu; `install.bat` / `install.ps1` ยังใช้เป็นโหมด CLI ได้ (ตั้ง `TMFORGE_CLI_INSTALL=1` เพื่อข้าม setup.exe)
 
 หรือรันจากโฟลเดอร์ bundle โดยตรง:
 

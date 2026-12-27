@@ -82,7 +82,7 @@ try {
 
   Write-Host 'Copying pinned TMR native export templates...'
   $runtimeSrc = Join-Path $root "runtimes\$runtimeVersion"
-  foreach ($asset in @('tmr-linux', 'tmr-windows.exe', 'tmr-windows-setup.exe', 'tmr-android-template.apk', 'tmr-manifest.json')) {
+  foreach ($asset in @('tmr-linux', 'tmr-linux-setup', 'tmr-windows.exe', 'tmr-windows-setup.exe', 'tmr-android-template.apk', 'tmr-manifest.json')) {
     if (-not (Test-Path -LiteralPath (Join-Path $runtimeSrc $asset))) {
       throw "TMR runtime template missing from repo: runtimes\$runtimeVersion\$asset"
     }
@@ -121,6 +121,17 @@ try {
 
   & (Join-Path $stage 'node.exe') (Join-Path $root 'scripts\inline_app_branding.cjs') $stage tmg
   if ($LASTEXITCODE -ne 0) { throw 'inline branding failed' }
+
+  Write-Host 'Building TMG bundle setup.exe (TME/TSL installer UI on TMR)...'
+  $setupTemplate = Join-Path $stage "runtimes\$runtimeVersion\tmr-windows-setup.exe"
+  if (-not (Test-Path -LiteralPath $setupTemplate)) { throw "TMR Windows setup template missing: $setupTemplate" }
+  $setupOut = Join-Path $stage 'setup.exe'
+  & (Join-Path $stage 'node.exe') (Join-Path $root 'scripts\build-bundle-setup.cjs') `
+    --template $setupTemplate --out $setupOut --name tmg --title TMG --version $version `
+    --app-id tmg --launcher run-tmg.bat --icon-rgba (Join-Path $root 'packaging\setup-icon.rgba')
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setupOut)) {
+    throw "failed to build TMG setup.exe ($LASTEXITCODE)"
+  }
 
   & (Join-Path $root 'scripts\verify_bundle.ps1') -Bundle $stage
 
