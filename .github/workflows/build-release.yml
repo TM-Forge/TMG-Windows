@@ -95,6 +95,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $project | Out-Null
           $utf8 = New-Object System.Text.UTF8Encoding($false)
           [IO.File]::WriteAllText((Join-Path $project '.tmeconfig'), '{"native":{"title":"Smoke Game","studioName":"Studio Name","appId":"com.example.smokegame","versionName":"1.0.0","versionCode":1}}', $utf8)
+          [IO.File]::WriteAllBytes((Join-Path $project 'icon.png'), [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGM4c+bMf3yYYWQoAAC3adjBU81U4QAAAABJRU5ErkJggg=='))
           $tsl = @'
           function update(dt):
             pass
