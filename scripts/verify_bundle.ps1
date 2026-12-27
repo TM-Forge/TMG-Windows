@@ -28,6 +28,10 @@ foreach ($rel in $required) {
   }
 }
 $nodeExe = Join-Path $Bundle 'node.exe'
-$versionOutput = & $nodeExe --version
+$versionOutput = (& $nodeExe --version).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'verify_bundle: bundled node.exe does not run' }
+$nodeVersion = (Get-Content -Raw -LiteralPath (Join-Path $Bundle 'NODE_VERSION')).Trim()
+if ($versionOutput -ne "v$nodeVersion") {
+  throw "verify_bundle: bundled node.exe is $versionOutput, expected v$nodeVersion"
+}
 Write-Host "verify_bundle: OK ($Bundle, node $versionOutput)"

@@ -3,8 +3,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $root = Split-Path -Parent $PSScriptRoot
-$version = (Get-Content -Raw (Join-Path $root 'NODE_VERSION')).Trim()
-if (-not $version) { throw 'NODE_VERSION is empty' }
+$version = (& (Join-Path $PSScriptRoot 'get_node_version.ps1')).Trim()
+if (-not $version) { throw 'NODE_VERSION is empty in build-settings.conf' }
 $arch = 'x64'
 $dist = if ($env:NODE_DIST_BASE) { $env:NODE_DIST_BASE.TrimEnd('/') } else { 'https://nodejs.org/dist' }
 $cache = if ($env:TMG_NODE_CACHE) { $env:TMG_NODE_CACHE } else { Join-Path $root '.tmos-cache\node' }

@@ -9,6 +9,8 @@ $version = (Get-Content -Raw (Join-Path $root 'APP_VERSION')).Trim()
 if (-not $version) { throw 'APP_VERSION is empty' }
 $runtimeVersion = (Get-Content -Raw (Join-Path $root 'RUNTIME_VERSION')).Trim()
 if (-not $runtimeVersion) { throw 'RUNTIME_VERSION is empty' }
+$nodeVersion = (& (Join-Path $root 'scripts\get_node_version.ps1')).Trim()
+if (-not $nodeVersion) { throw 'NODE_VERSION is empty in build-settings.conf' }
 
 $distRoot = if ($env:TMOS_APP_OUTPUT_ROOT) {
   Join-Path $env:TMOS_APP_OUTPUT_ROOT 'TMG'
@@ -94,10 +96,12 @@ try {
   foreach ($stale in @('TME\.git', 'TME\website', 'TME\TSL', 'TME\node_modules', 'TSL\.git', 'TSL\website')) {
     Remove-Item -Recurse -Force -LiteralPath (Join-Path $stage $stale) -ErrorAction SilentlyContinue
   }
-  foreach ($file in @('APP_VERSION', 'NODE_VERSION', 'RUNTIME_VERSION', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
+  foreach ($file in @('APP_VERSION', 'RUNTIME_VERSION', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
                       'run-tmg.ps1', 'run-tmg.bat', 'install.ps1', 'install.bat')) {
     Copy-Item -Force -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file)
   }
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  [IO.File]::WriteAllText((Join-Path $stage 'NODE_VERSION'), "$nodeVersion`n", $utf8NoBom)
   Copy-Item -Force -LiteralPath (Join-Path $root 'public\favicon.svg') -Destination (Join-Path $stage 'favicon.svg')
 
   Write-Host 'Building tmg-microphone.exe helper...'

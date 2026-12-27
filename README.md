@@ -39,6 +39,7 @@ Sound Tool อัดเสียงผ่าน server-side native capture (ไ�
 - Windows 10/11 x64
 - ไม่ต้องติดตั้ง Node.js บนเครื่อง (ฝัง `node.exe` มาใน bundle)
 - build จาก source ต้องมี network เพื่อดาวน์โหลด TMA-Windows / TMA-Linux / Node.js release (TMR templates อยู่ใน repo แล้ว) หรือใช้ cache ในเครื่อง
+- กำหนดเวอร์ชัน Node.js ที่จะฝังตอน build ได้ใน `build-settings.conf` (`NODE_VERSION=22.22.0`) หรือ override ชั่วคราวด้วย `$env:TMG_NODE_VERSION = '24.x.y'; .\build.ps1`; pack จะเขียนเวอร์ชันจริงลง `NODE_VERSION` ใน bundle และตรวจว่าตรงกับ `node.exe --version`
 
 ## วิธีรัน
 
