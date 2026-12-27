@@ -11,11 +11,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      TMOS_CLI_SESSION: '1'
-      TMOS_SOURCE_ROOT: ${{ github.workspace }}
-      TMOS_DATA_ROOT: ${{ github.workspace }}/.tmos-ci/TMOS-data
-      TMOS_APP_WORK_ROOT: ${{ github.workspace }}/.tmos-ci/TMOS-data/work/apps
-      TMOS_APP_OUTPUT_ROOT: ${{ github.workspace }}/.tmos-ci/TMOS-data/output/apps
+      TMFORGE_CLI_SESSION: '1'
+      TMFORGE_SOURCE_ROOT: ${{ github.workspace }}
+      TMFORGE_DATA_ROOT: ${{ github.workspace }}/.tmforge-ci/tmforge-data
+      TMFORGE_APP_WORK_ROOT: ${{ github.workspace }}/.tmforge-ci/tmforge-data/work/apps
+      TMFORGE_APP_OUTPUT_ROOT: ${{ github.workspace }}/.tmforge-ci/tmforge-data/output/apps
       GITHUB_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout TMG-Windows
@@ -48,7 +48,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (& ./scripts/build-settings.ps1 -Key 'APP_VERSION').Trim()
-          $zip = Join-Path $env:TMOS_APP_OUTPUT_ROOT "TMG\tmg-$version.zip"
+          $zip = Join-Path $env:TMFORGE_APP_OUTPUT_ROOT "TMG\tmg-$version.zip"
           if (-not (Test-Path -LiteralPath $zip)) { throw "TMG package missing: $zip" }
           $out = Join-Path $env:RUNNER_TEMP 'tmg-verify'
           if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
@@ -126,7 +126,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (& ./scripts/build-settings.ps1 -Key 'APP_VERSION').Trim()
-          $src = Join-Path $env:TMOS_APP_OUTPUT_ROOT "TMG\tmg-$version.zip"
+          $src = Join-Path $env:TMFORGE_APP_OUTPUT_ROOT "TMG\tmg-$version.zip"
           if (-not (Test-Path -LiteralPath $src)) { throw "TMG package missing: $src" }
           Copy-Item -Force -LiteralPath $src "tmg-windows-$version.zip"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "tmg-windows-$version.zip").Hash.ToLowerInvariant()

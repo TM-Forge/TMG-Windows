@@ -7,7 +7,7 @@ $version = (& (Join-Path $PSScriptRoot 'get_node_version.ps1')).Trim()
 if (-not $version) { throw 'NODE_VERSION is empty in build-settings.conf' }
 $arch = 'x64'
 $dist = if ($env:NODE_DIST_BASE) { $env:NODE_DIST_BASE.TrimEnd('/') } else { 'https://nodejs.org/dist' }
-$cache = if ($env:TMG_NODE_CACHE) { $env:TMG_NODE_CACHE } else { Join-Path $root '.tmos-cache\node' }
+$cache = if ($env:TMG_NODE_CACHE) { $env:TMG_NODE_CACHE } else { Join-Path $root '.tmforge-cache\node' }
 New-Item -ItemType Directory -Force -Path $cache | Out-Null
 
 $shaFile = Join-Path $cache "SHASUMS256-$version.txt"

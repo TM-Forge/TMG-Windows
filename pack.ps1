@@ -11,15 +11,15 @@ $runtimeRequested = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'RUNT
 if (-not $runtimeRequested) { $runtimeRequested = 'latest' }
 $runtimeVersion = (& (Join-Path $root 'scripts\fetch_tmr.ps1') -Version $runtimeRequested).Trim()
 if (-not $runtimeVersion) { throw 'could not resolve TMG-Runtime release version' }
-$runtimeCache = if ($env:TMG_TMR_CACHE) { $env:TMG_TMR_CACHE } else { Join-Path $root '.tmos-cache\tmr' }
+$runtimeCache = if ($env:TMG_TMR_CACHE) { $env:TMG_TMR_CACHE } else { Join-Path $root '.tmforge-cache\tmr' }
 $runtimeSrc = Join-Path $runtimeCache $runtimeVersion
 $nodeVersion = (& (Join-Path $root 'scripts\get_node_version.ps1')).Trim()
 if (-not $nodeVersion) { throw 'NODE_VERSION is empty in build-settings.conf' }
 $tmaVersion = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'TMA_VERSION' -Default 'latest').Trim()
 $tmaTag = if ($tmaVersion -eq 'latest' -or $tmaVersion -match '^v') { $tmaVersion } else { "v$tmaVersion" }
 
-$distRoot = if ($env:TMOS_APP_OUTPUT_ROOT) {
-  Join-Path $env:TMOS_APP_OUTPUT_ROOT 'TMG'
+$distRoot = if ($env:TMFORGE_APP_OUTPUT_ROOT) {
+  Join-Path $env:TMFORGE_APP_OUTPUT_ROOT 'TMG'
 } else {
   Join-Path $root 'dist'
 }

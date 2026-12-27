@@ -1,6 +1,6 @@
 # Fetch TMG-Runtime native runtime templates from GitHub Releases.
 # RUNTIME_VERSION=latest resolves the latest release; a numeric value pins it.
-# The resolved templates are cached under .tmos-cache/tmr/<version>/ (not in the repo root).
+# The resolved templates are cached under .tmforge-cache/tmr/<version>/ (not in the repo root).
 param(
   [string]$Version = ''
 )
@@ -25,7 +25,7 @@ $release = Invoke-RestMethod -Uri $api -Headers $headers -Method Get
 $resolved = ([string]$release.tag_name).TrimStart('v')
 if (-not $resolved) { Fail "cannot resolve TMG-Runtime release version ($tag)" }
 
-$cache = if ($env:TMG_TMR_CACHE) { $env:TMG_TMR_CACHE } else { Join-Path $root '.tmos-cache\tmr' }
+$cache = if ($env:TMG_TMR_CACHE) { $env:TMG_TMR_CACHE } else { Join-Path $root '.tmforge-cache\tmr' }
 $dest = Join-Path $cache $resolved
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 $assets = @('tmr-linux', 'tmr-linux-setup', 'tmr-windows.exe', 'tmr-windows-setup.exe', 'tmr-android-template.apk', 'tmr-manifest.json')

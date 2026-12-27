@@ -8,8 +8,8 @@ $version = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'APP_VERSION')
 if (-not $version) { throw 'APP_VERSION is empty in build-settings.conf' }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'node is required' }
 
-$distRoot = if ($env:TMOS_APP_OUTPUT_ROOT) {
-  Join-Path $env:TMOS_APP_OUTPUT_ROOT 'TMG'
+$distRoot = if ($env:TMFORGE_APP_OUTPUT_ROOT) {
+  Join-Path $env:TMFORGE_APP_OUTPUT_ROOT 'TMG'
 } else {
   Join-Path $root 'dist'
 }

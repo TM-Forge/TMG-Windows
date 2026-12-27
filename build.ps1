@@ -3,5 +3,5 @@ param(
   [string]$OutputDir = ''
 )
 $ErrorActionPreference = 'Stop'
-if ($OutputDir) { $env:TMOS_APP_OUTPUT_ROOT = $OutputDir }
+if ($OutputDir) { $env:TMFORGE_APP_OUTPUT_ROOT = $OutputDir }
 & (Join-Path $PSScriptRoot 'pack.ps1')
