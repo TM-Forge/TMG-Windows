@@ -38,6 +38,14 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText((Join-Path $stage 'RUNTIME_VERSION'), "$runtimeVersion`n", $utf8NoBom)
 Copy-Item -Force -LiteralPath (Join-Path $root 'public\favicon.svg') -Destination (Join-Path $stage 'favicon.svg')
 
+$setupTemplate = Join-Path $stage "runtimes\$runtimeVersion\tmr-windows-setup.exe"
+if (-not (Test-Path -LiteralPath $setupTemplate)) { throw "TMR Windows setup template missing: $setupTemplate" }
+$setupOut = Join-Path $stage 'setup.exe'
+& (Join-Path $stage 'node.exe') (Join-Path $root 'scripts\build-bundle-setup.cjs') `
+  --template $setupTemplate --out $setupOut --name TMG --title TMG --version $version `
+  --app-id tmg --launcher run-tmg.exe --icon-rgba (Join-Path $root 'packaging\setup-icon.rgba')
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setupOut)) { throw "failed to rebuild setup.exe ($LASTEXITCODE)" }
+
 & node (Join-Path $root 'scripts\inline_app_branding.cjs') $stage tmg
 if ($LASTEXITCODE -ne 0) { throw 'inline branding failed' }
 
