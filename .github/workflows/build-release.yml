@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = (Get-Content -Raw APP_VERSION).Trim()
+          $version = (& ./scripts/build-settings.ps1 -Key 'APP_VERSION').Trim()
           $zip = Join-Path $env:TMOS_APP_OUTPUT_ROOT "TMG\tmg-$version.zip"
           if (-not (Test-Path -LiteralPath $zip)) { throw "TMG package missing: $zip" }
           $out = Join-Path $env:RUNNER_TEMP 'tmg-verify'
@@ -110,7 +110,8 @@ jobs:
           const bundle = process.argv[2];
           const project = process.argv[3];
           const { exportNative } = require(path.join(bundle, 'server', 'native', 'export'));
-          const runtimeVersion = fs.readFileSync(path.join(bundle, 'RUNTIME_VERSION'), 'utf8').trim();
+          const conf = fs.readFileSync(path.join(bundle, 'build-settings.conf'), 'utf8');
+          const runtimeVersion = (conf.split(/\r?\n/).find(l => /^RUNTIME_VERSION=/.test(l.trim())) || '').split('=')[1].trim();
           const result = exportNative(project, 'windows', { root: bundle, runtimeDir: path.join(bundle, 'runtimes', runtimeVersion) });
           const setup = path.join(result.directory, result.name + '-setup.exe');
           if (!fs.existsSync(result.executable)) throw new Error('exported exe missing');
@@ -124,7 +125,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = (Get-Content -Raw APP_VERSION).Trim()
+          $version = (& ./scripts/build-settings.ps1 -Key 'APP_VERSION').Trim()
           $src = Join-Path $env:TMOS_APP_OUTPUT_ROOT "TMG\tmg-$version.zip"
           if (-not (Test-Path -LiteralPath $src)) { throw "TMG package missing: $src" }
           Copy-Item -Force -LiteralPath $src "tmg-windows-$version.zip"

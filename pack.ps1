@@ -5,12 +5,14 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $root = $PSScriptRoot
-$version = (Get-Content -Raw (Join-Path $root 'APP_VERSION')).Trim()
-if (-not $version) { throw 'APP_VERSION is empty' }
-$runtimeVersion = (Get-Content -Raw (Join-Path $root 'RUNTIME_VERSION')).Trim()
-if (-not $runtimeVersion) { throw 'RUNTIME_VERSION is empty' }
+$version = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'APP_VERSION').Trim()
+if (-not $version) { throw 'APP_VERSION is empty in build-settings.conf' }
+$runtimeVersion = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'RUNTIME_VERSION').Trim()
+if (-not $runtimeVersion) { throw 'RUNTIME_VERSION is empty in build-settings.conf' }
 $nodeVersion = (& (Join-Path $root 'scripts\get_node_version.ps1')).Trim()
 if (-not $nodeVersion) { throw 'NODE_VERSION is empty in build-settings.conf' }
+$tmaVersion = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'TMA_VERSION' -Default 'latest').Trim()
+$tmaTag = if ($tmaVersion -eq 'latest' -or $tmaVersion -match '^v') { $tmaVersion } else { "v$tmaVersion" }
 
 $distRoot = if ($env:TMOS_APP_OUTPUT_ROOT) {
   Join-Path $env:TMOS_APP_OUTPUT_ROOT 'TMG'
@@ -29,7 +31,7 @@ try {
   Write-Host 'Fetching TMA-Windows runtime from GitHub Releases...'
   $archive = Join-Path $work 'tma-windows.zip'
   & (Join-Path $root 'scripts\fetch_github_release.ps1') `
-    -Repo 'TMA-Windows' -Pattern 'tma-windows-*.zip' -Output $archive -Tag 'latest' | Out-Null
+    -Repo 'TMA-Windows' -Pattern 'tma-windows-*.zip' -Output $archive -Tag $tmaTag | Out-Null
   $extract = Join-Path $work 'tma-windows'
   Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
   $tmaExe = Get-ChildItem -LiteralPath $extract -Recurse -File -Filter 'tma.exe' | Select-Object -First 1
@@ -50,7 +52,7 @@ try {
   Write-Host 'Fetching TMA-Linux runtime from GitHub Releases...'
   $linuxArchive = Join-Path $work 'tma-linux.tar.gz'
   & (Join-Path $root 'scripts\fetch_github_release.ps1') `
-    -Repo 'TMA-Linux' -Pattern 'tma-linux-*.tar.gz' -Output $linuxArchive -Tag 'latest' | Out-Null
+    -Repo 'TMA-Linux' -Pattern 'tma-linux-*.tar.gz' -Output $linuxArchive -Tag $tmaTag | Out-Null
   $linuxExtract = Join-Path $work 'tma-linux'
   New-Item -ItemType Directory -Force -Path $linuxExtract | Out-Null
   & tar.exe -xzf $linuxArchive -C $linuxExtract
@@ -96,11 +98,13 @@ try {
   foreach ($stale in @('TME\.git', 'TME\website', 'TME\TSL', 'TME\node_modules', 'TSL\.git', 'TSL\website')) {
     Remove-Item -Recurse -Force -LiteralPath (Join-Path $stage $stale) -ErrorAction SilentlyContinue
   }
-  foreach ($file in @('APP_VERSION', 'RUNTIME_VERSION', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
+  foreach ($file in @('build-settings.conf', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
                       'run-tmg.ps1', 'run-tmg.bat', 'install.ps1', 'install.bat')) {
     Copy-Item -Force -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file)
   }
   $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  [IO.File]::WriteAllText((Join-Path $stage 'APP_VERSION'), "$version`n", $utf8NoBom)
+  [IO.File]::WriteAllText((Join-Path $stage 'RUNTIME_VERSION'), "$runtimeVersion`n", $utf8NoBom)
   [IO.File]::WriteAllText((Join-Path $stage 'NODE_VERSION'), "$nodeVersion`n", $utf8NoBom)
   Copy-Item -Force -LiteralPath (Join-Path $root 'public\favicon.svg') -Destination (Join-Path $stage 'favicon.svg')
 

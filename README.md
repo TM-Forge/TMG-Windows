@@ -39,7 +39,12 @@ Sound Tool อัดเสียงผ่าน server-side native capture (ไ�
 - Windows 10/11 x64
 - ไม่ต้องติดตั้ง Node.js บนเครื่อง (ฝัง `node.exe` มาใน bundle)
 - build จาก source ต้องมี network เพื่อดาวน์โหลด TMA-Windows / TMA-Linux / Node.js release (TMR templates อยู่ใน repo แล้ว) หรือใช้ cache ในเครื่อง
-- กำหนดเวอร์ชัน Node.js ที่จะฝังตอน build ได้ใน `build-settings.conf` (`NODE_VERSION=22.22.0`) หรือ override ชั่วคราวด้วย `$env:TMG_NODE_VERSION = '24.x.y'; .\build.ps1`; pack จะเขียนเวอร์ชันจริงลง `NODE_VERSION` ใน bundle และตรวจว่าตรงกับ `node.exe --version`
+- ตั้งเวอร์ชันทั้งหมดได้ที่ `build-settings.conf` หน้า root ของ repo ก่อน `.\build.ps1` / `.\pack.ps1` / `.\update.ps1`:
+  - `APP_VERSION` — เวอร์ชันของ TMG (zip/release)
+  - `RUNTIME_VERSION` — release ของ TMG-Runtime (`runtimes/<version>` + setup template)
+  - `NODE_VERSION` — Node.js runtime ที่ฝัง (`22.22.0`; override ชั่วคราวด้วย `$env:TMG_NODE_VERSION = '24.x.y'`)
+  - `TMA_VERSION` — release ของ TMA-Windows/TMA-Linux (`latest` หรือ `vX.Y.Z`)
+  pack จะเขียนค่าจริงลง `APP_VERSION`, `RUNTIME_VERSION`, `NODE_VERSION` และคัดลอก `build-settings.conf` เข้า bundle โดยตรง และตรวจว่า Node ตรงกับ `node.exe --version`
 
 ## วิธีรัน
 

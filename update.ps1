@@ -4,8 +4,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $root = $PSScriptRoot
-$version = (Get-Content -Raw (Join-Path $root 'APP_VERSION')).Trim()
-if (-not $version) { throw 'APP_VERSION is empty' }
+$version = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'APP_VERSION').Trim()
+if (-not $version) { throw 'APP_VERSION is empty in build-settings.conf' }
+$runtimeVersion = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'RUNTIME_VERSION').Trim()
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'node is required' }
 
 $distRoot = if ($env:TMOS_APP_OUTPUT_ROOT) {
@@ -28,10 +29,13 @@ foreach ($dir in @('server', 'public', 'tool', 'TME', 'TSL')) {
 foreach ($stale in @('TME\.git', 'TME\website', 'TME\TSL', 'TME\node_modules', 'TSL\.git', 'TSL\website')) {
   Remove-Item -Recurse -Force -LiteralPath (Join-Path $stage $stale) -ErrorAction SilentlyContinue
 }
-foreach ($file in @('APP_VERSION', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
+foreach ($file in @('build-settings.conf', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
                     'run-tmg.ps1', 'run-tmg.bat', 'install.ps1', 'install.bat')) {
   Copy-Item -Force -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file)
 }
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllText((Join-Path $stage 'APP_VERSION'), "$version`n", $utf8NoBom)
+[IO.File]::WriteAllText((Join-Path $stage 'RUNTIME_VERSION'), "$runtimeVersion`n", $utf8NoBom)
 Copy-Item -Force -LiteralPath (Join-Path $root 'public\favicon.svg') -Destination (Join-Path $stage 'favicon.svg')
 
 & node (Join-Path $root 'scripts\inline_app_branding.cjs') $stage tmg
