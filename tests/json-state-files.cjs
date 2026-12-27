@@ -16,7 +16,7 @@ test('app JSON updates are atomic, validated and restricted to the local app',as
     await api({changes:{'tmg-current-project':'/project','tilemap_view':'grid'}});
     const app=JSON.parse(fs.readFileSync(path.join(root,'app-state.json'),'utf8'));
     assert.deepEqual(app.values,{'tmg-current-project':'/project','tilemap_view':'grid'});
-    assert.equal(fs.statSync(path.join(root,'app-state.json')).mode&0o777,0o600);
+    if(process.platform!=='win32')assert.equal(fs.statSync(path.join(root,'app-state.json')).mode&0o777,0o600);
     assert.deepEqual((await api()).data.revision,{app:1});
     assert.deepEqual(fs.readdirSync(root),['app-state.json']);
     await Promise.all([api({changes:{'tmg-window-a':'A'}}),api({changes:{'tmg-window-b':'B'}})]);

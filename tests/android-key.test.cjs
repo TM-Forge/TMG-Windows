@@ -62,7 +62,7 @@ test('TMG Android signing key API generates key + certificate files without Java
     assert.equal(fs.readFileSync(info.certPath, 'utf8').includes('BEGIN CERTIFICATE'), true);
     const der = fs.readFileSync(info.certDerPath);
     assert.equal(der[0], 0x30, 'certificate DER starts with SEQUENCE');
-    assert.equal((fs.statSync(info.keyPath).mode & 0o777), 0o600, 'private key is mode 0600');
+    if (process.platform !== 'win32') assert.equal((fs.statSync(info.keyPath).mode & 0o777), 0o600, 'private key is mode 0600');
     const keyBefore = fs.readFileSync(info.keyPath, 'utf8');
 
     // Calling again reuses the existing key and returns the same fingerprint.
