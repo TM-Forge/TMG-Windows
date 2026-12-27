@@ -38,10 +38,10 @@ Sound Tool อัดเสียงผ่าน server-side native capture (ไ�
 
 - Windows 10/11 x64
 - ไม่ต้องติดตั้ง Node.js บนเครื่อง (ฝัง `node.exe` มาใน bundle)
-- build จาก source ต้องมี network เพื่อดาวน์โหลด TMA-Windows / TMA-Linux / Node.js release (TMR templates อยู่ใน repo แล้ว) หรือใช้ cache ในเครื่อง
+- build จาก source ต้องมี network เพื่อดาวน์โหลด TMA-Windows / TMA-Linux / Node.js release และ TMR runtime release ล่าสุด (หรือใช้ cache ในเครื่อง)
 - ตั้งเวอร์ชันทั้งหมดได้ที่ `build-settings.conf` หน้า root ของ repo ก่อน `.\build.ps1` / `.\pack.ps1` / `.\update.ps1`:
   - `APP_VERSION` — เวอร์ชันของ TMG (zip/release)
-  - `RUNTIME_VERSION` — release ของ TMG-Runtime (`runtimes/<version>` + setup template)
+  - `RUNTIME_VERSION` — `latest` (ค่าเริ่มต้น) จะดึง release ล่าสุดของ TMG-Runtime ตอน build ไปที่ `.tmos-cache\tmr\<version>` แล้วฝังเข้า bundle `runtimes\<version>\`; หรือ Pin เช่น `1.0.0` ได้ (ไม่เก็บ `runtimes/` ไว้ใน repo root)
   - `NODE_VERSION` — Node.js runtime ที่ฝัง (`22.22.0`; override ชั่วคราวด้วย `$env:TMG_NODE_VERSION = '24.x.y'`)
   - `TMA_VERSION` — release ของ TMA-Windows/TMA-Linux (`latest` หรือ `vX.Y.Z`)
   pack จะเขียนค่าจริงลง `APP_VERSION`, `RUNTIME_VERSION`, `NODE_VERSION` และคัดลอก `build-settings.conf` เข้า bundle โดยตรง และตรวจว่า Node ตรงกับ `node.exe --version`
@@ -82,7 +82,7 @@ workflow ของ GitHub Actions จะรัน unit tests แล้ว build 
 - TMA-Windows runtime (`tma.exe`, `content_shell.pak`, DLL ฯลฯ)
 - `tma-linux/` สำหรับ Export Linux
 - `node.exe` (Node.js runtime ของ TMG) และ `node-linux` (สำหรับ Export Linux)
-- `runtimes/<version>/` TMR native templates
+- `runtimes/<version>/` TMR native templates (คัดลอกจาก `.tmos-cache\tmr\<version>` ที่ fetch ตอน build)
 - `server/`, `public/` (รวม `lang/`, `fonts/`, `docs/`), `tool/` (รวม `sound/`), `docs/`, `TME/`, `TSL/`
 - `run-tmg.exe` (GUI launcher ไม่มีหน้าต่าง terminal), `run-tmg.bat`, `run-tmg.ps1`, `install.bat`, `install.ps1`
 - `APP_VERSION`, `NODE_VERSION`, `RUNTIME_VERSION`, `LICENSE`, `README.md`, `api.json`, `tsl-api.json`, `favicon.svg`

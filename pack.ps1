@@ -7,8 +7,12 @@ $ProgressPreference = 'SilentlyContinue'
 $root = $PSScriptRoot
 $version = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'APP_VERSION').Trim()
 if (-not $version) { throw 'APP_VERSION is empty in build-settings.conf' }
-$runtimeVersion = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'RUNTIME_VERSION').Trim()
-if (-not $runtimeVersion) { throw 'RUNTIME_VERSION is empty in build-settings.conf' }
+$runtimeRequested = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'RUNTIME_VERSION' -Default 'latest').Trim()
+if (-not $runtimeRequested) { $runtimeRequested = 'latest' }
+$runtimeVersion = (& (Join-Path $root 'scripts\fetch_tmr.ps1') -Version $runtimeRequested).Trim()
+if (-not $runtimeVersion) { throw 'could not resolve TMG-Runtime release version' }
+$runtimeCache = if ($env:TMG_TMR_CACHE) { $env:TMG_TMR_CACHE } else { Join-Path $root '.tmos-cache\tmr' }
+$runtimeSrc = Join-Path $runtimeCache $runtimeVersion
 $nodeVersion = (& (Join-Path $root 'scripts\get_node_version.ps1')).Trim()
 if (-not $nodeVersion) { throw 'NODE_VERSION is empty in build-settings.conf' }
 $tmaVersion = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'TMA_VERSION' -Default 'latest').Trim()
@@ -82,14 +86,15 @@ try {
   Copy-Item -Force -LiteralPath $nodeLines[1] -Destination (Join-Path $stage 'node-linux')
   Write-Host 'Embedded Node.js runtimes ready'
 
-  Write-Host 'Copying pinned TMR native export templates...'
-  $runtimeSrc = Join-Path $root "runtimes\$runtimeVersion"
+  Write-Host "Embedding TMR $runtimeVersion native export templates (fetched at build time)..."
   foreach ($asset in @('tmr-linux', 'tmr-linux-setup', 'tmr-windows.exe', 'tmr-windows-setup.exe', 'tmr-android-template.apk', 'tmr-manifest.json')) {
     if (-not (Test-Path -LiteralPath (Join-Path $runtimeSrc $asset))) {
-      throw "TMR runtime template missing from repo: runtimes\$runtimeVersion\$asset"
+      throw "TMR runtime template missing from fetch cache: $runtimeSrc\$asset"
     }
   }
-  Copy-Item -Path (Join-Path $root 'runtimes') -Destination (Join-Path $stage 'runtimes') -Recurse -Force
+  $stageRuntimes = Join-Path $stage 'runtimes'
+  New-Item -ItemType Directory -Force -Path $stageRuntimes | Out-Null
+  Copy-Item -Path $runtimeSrc -Destination $stageRuntimes -Recurse -Force
 
   Write-Host 'Copying TMG server, web UI, tools, docs and bundled engines...'
   foreach ($dir in @('server', 'public', 'tool', 'docs', 'TME', 'TSL')) {
@@ -98,11 +103,14 @@ try {
   foreach ($stale in @('TME\.git', 'TME\website', 'TME\TSL', 'TME\node_modules', 'TSL\.git', 'TSL\website')) {
     Remove-Item -Recurse -Force -LiteralPath (Join-Path $stage $stale) -ErrorAction SilentlyContinue
   }
-  foreach ($file in @('build-settings.conf', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
+  foreach ($file in @('api.json', 'tsl-api.json', 'LICENSE', 'README.md',
                       'run-tmg.ps1', 'run-tmg.bat', 'install.ps1', 'install.bat')) {
     Copy-Item -Force -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file)
   }
   $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $confText = Get-Content -Raw -LiteralPath (Join-Path $root 'build-settings.conf')
+  $confText = [regex]::Replace($confText, '(?m)^\s*RUNTIME_VERSION\s*=.*$', "RUNTIME_VERSION=$runtimeVersion")
+  [IO.File]::WriteAllText((Join-Path $stage 'build-settings.conf'), $confText, $utf8NoBom)
   [IO.File]::WriteAllText((Join-Path $stage 'APP_VERSION'), "$version`n", $utf8NoBom)
   [IO.File]::WriteAllText((Join-Path $stage 'RUNTIME_VERSION'), "$runtimeVersion`n", $utf8NoBom)
   [IO.File]::WriteAllText((Join-Path $stage 'NODE_VERSION'), "$nodeVersion`n", $utf8NoBom)
