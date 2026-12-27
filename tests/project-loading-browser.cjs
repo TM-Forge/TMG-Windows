@@ -20,6 +20,7 @@ test('Open, New and restored projects hold the full loading bar for 500ms; Docs 
   try{
     browser=await launchChromium(process.env.TMG_CHROMIUM);page=await browser.page();
     await page.send('Emulation.setDeviceMetricsOverride',{width:1280,height:850,deviceScaleFactor:1,mobile:false});
+    await page.send('Emulation.setTouchEmulationEnabled',{enabled:false});
     await page.send('Page.addScriptToEvaluateOnNewDocument',{source:`
       window.loadingRecords=[];let active;
       new MutationObserver(()=>{
@@ -31,6 +32,38 @@ test('Open, New and restored projects hold the full loading bar for 500ms; Docs 
     `});
     await page.send('Page.navigate',{url:origin+'/'});
     await page.waitFor(`typeof openProjectDialog==='function' && !document.getElementById('creating-overlay')`);
+    // Open/New modal close X is a 1:1 square whose whole box changes background on hover.
+    for (const opener of ['openProjectDialog()','showNewProjectModal()']) {
+      await page.evaluate(opener);
+      const button = await page.evaluate(`(()=>{const b=document.querySelector('.modal-close');const r=b.getBoundingClientRect();const s=getComputedStyle(b);return {w:r.width,h:r.height,x:r.x+r.width/2,y:r.y+r.height/2,display:s.display,bg:s.backgroundColor};})()`);
+      assert.equal(button.w, button.h, opener+' close X is square: '+JSON.stringify(button));
+      assert.ok(button.w >= 24 && (button.display === 'flex' || button.display === 'inline-flex'), opener+' close X has a real square hit box: '+button.display);
+      const glyph = await page.evaluate(`(()=>{const s=getComputedStyle(document.querySelector('.modal-close'),'::before');return {w:s.width,h:s.height,t:s.transform,fs:getComputedStyle(document.querySelector('.modal-close')).fontSize};})()`);
+      assert.equal(glyph.w, '14px', opener+' close X glyph is drawn with centered bars');
+      assert.equal(glyph.h, '2px');
+      assert.notEqual(glyph.t, 'none');
+      assert.equal(glyph.fs, '0px', opener+' close X does not rely on an off-center font glyph');
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: button.x, y: button.y });
+      const hoverBg = await page.evaluate(`getComputedStyle(document.querySelector('.modal-close')).backgroundColor`);
+      assert.notEqual(hoverBg, button.bg, opener+' close X background changes on hover');
+      assert.equal(hoverBg, 'rgb(55, 55, 61)', opener+' close X hover uses the active theme background');
+      await page.evaluate(`document.querySelector('.modal-close').click()`);
+      assert.equal(await page.evaluate(`document.querySelectorAll('.modal-close').length`), 0, opener+' close X closes the modal');
+    }
+    // Recent-project remove X uses the same centered 1:1 square hover control.
+    await page.evaluate(`window.TmgJsonState.setItem('tmg-recent-projects', JSON.stringify([{name:'existing',path:${JSON.stringify(project)}}])); openProjectDialog()`);
+    await page.waitFor(`document.querySelector('#recent-projects-list .recent-remove')`);
+    const recentX = await page.evaluate(`(()=>{const b=document.querySelector('#recent-projects-list .recent-remove');const r=b.getBoundingClientRect();const s=getComputedStyle(b);const ps=getComputedStyle(b,'::before');return {w:r.width,h:r.height,x:r.x+r.width/2,y:r.y+r.height/2,bg:s.backgroundColor,fs:s.fontSize,glyphW:ps.width,glyphH:ps.height,transform:ps.transform};})()`);
+    assert.equal(recentX.w, recentX.h, 'recent remove X is square');
+    assert.ok(recentX.w >= 22 && recentX.fs === '0px', 'recent remove X uses centered bars, not a font glyph');
+    assert.equal(recentX.glyphW, '12px');
+    assert.equal(recentX.glyphH, '2px');
+    assert.notEqual(recentX.transform, 'none');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: recentX.x, y: recentX.y });
+    assert.equal(await page.evaluate(`getComputedStyle(document.querySelector('#recent-projects-list .recent-remove')).backgroundColor`), 'rgb(55, 55, 61)', 'recent remove X hover fills the square');
+    await page.evaluate(`document.querySelector('#recent-projects-list .recent-remove').click()`);
+    assert.equal(await page.evaluate(`document.querySelectorAll('#recent-projects-list .recent-remove').length`), 0, 'recent remove X removes the entry');
+    await page.evaluate(`document.querySelector('.modal-close').click()`);
     await page.evaluate(`openProjectDialog()`);
     await page.evaluate(`document.getElementById('open-project-path').value=${JSON.stringify(project)};document.getElementById('open-project-btn').click()`);
     await page.waitFor(`loadingRecords.length===1`);

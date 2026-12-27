@@ -18,15 +18,23 @@ const jsonState = require('./json-state');
 const tslCompiler = require('./tsl-compiler');
 const tslSymbols = require('./tsl-symbols');
 const tmeApi = require('./tme-api');
+const { renderMarkdownDocument } = require('./markdown-docs');
+const languages = require('./languages');
 const tmeBuild = require('./build');
 const gameRunner = require('./game-runner');
 const gameExport = require('./game-export');
+const nativeExport = require('./native/export');
+const androidKeys = require('./native/apksign');
+const githubPush = require('./github-push');
 const assetManager = require('./asset-manager');
+const { createAudioCapture } = require('./audio-capture');
 const { getPublic, getRoot } = require('./paths');
 
 // File APIs use only a project explicitly opened in this server session.
 let activeProjectPath = null;
 let projectClosed = false;
+const soundAudio = createAudioCapture();
+process.once('exit', () => soundAudio.stopSync());
 function currentProjectPath() { return projectClosed ? null : activeProjectPath; }
 
 function requireProject(requested) {
@@ -58,6 +66,26 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
   '.txt': 'text/plain; charset=utf-8',
 };
+
+const PROJECT_FILE_EXTS = new Set(['.tsl', '.png', '.wav']);
+const PROJECT_EDITABLE_EXTS = new Set(['.tsl']);
+const TOOL_DATA_PATTERN = /(^|\/)([^/]+\.(pixel|tileset|tilemap)\.json|[^/]+\.tmsong)$/;
+const HIDDEN_TOOL_PATTERN = /(^|\/)\.[^/]+$/;
+
+function isToolDataPath(relativePath) {
+  const rel = String(relativePath || '').replace(/\\/g, '/');
+  return TOOL_DATA_PATTERN.test(rel) || HIDDEN_TOOL_PATTERN.test(rel);
+}
+
+function isValidPng(buffer) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return buffer.length >= 8 && buffer.subarray(0, 8).equals(sig);
+}
+
+function isValidWav(buffer) {
+  return buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' &&
+    buffer.toString('ascii', 8, 12) === 'WAVE';
+}
 
 const routes = [];
 
@@ -107,6 +135,47 @@ function serveGamePreview(req, res, pathname) {
   const data = fs.readFileSync(fullPath);
   res.writeHead(200, { 'Content-Type': mimeType, 'Cache-Control': 'no-cache' });
   res.end(data);
+}
+
+// Serve the TME rendering engine (WebGPU/WebGL) for built-in tools that draw
+// through the same engine as TME games instead of Canvas 2D.
+const TME_ENGINE_FILES = {
+  '/tme/temf.js': 'TME/tme/src/temf/runtime.js',
+  '/tme/temf-webgpu.js': 'TME/tme/src/temf/runtime-webgpu.js',
+  '/tme/temf-webgl.js': 'TME/tme/src/temf/runtime-webgl.js',
+};
+const TME_FONT_FILES = new Set(['kanit.js', 'kanit.png', 'OFL.txt']);
+function serveTmeEngine(req, res, pathname) {
+  if (pathname === '/tme/game.js') {
+    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
+    res.end('/* TME host module: the tool registers its scene via window.setGame(). */\nexport {};\n');
+    return;
+  }
+  if (pathname.startsWith('/_font/')) return serveTmeEngine(req, res, '/tme' + pathname);
+  let fullPath = '';
+  if (TME_ENGINE_FILES[pathname]) {
+    fullPath = path.join(getRoot(), TME_ENGINE_FILES[pathname]);
+  } else if (pathname.startsWith('/tme/_font/')) {
+    const name = pathname.slice('/tme/_font/'.length);
+    if (!TME_FONT_FILES.has(name)) {
+      res.writeHead(404);
+      res.end('Not Found');
+      return;
+    }
+    // Prefer the release-baked TME atlas; fall back to Sound Tool's committed
+    // copy so dev/test runs work before pack.sh bakes the font.
+    const baked = path.join(getRoot(), 'TME/tme/templates/web/_font', name);
+    fullPath = fs.existsSync(baked) ? baked : path.join(getRoot(), 'tool/sound/tme/_font', name);
+  }
+  if (!fullPath || !fs.existsSync(fullPath)) {
+    res.writeHead(404);
+    res.end('Not Found');
+    return;
+  }
+  const ext = path.extname(fullPath);
+  const mimeType = MIME_TYPES[ext] || 'application/octet-stream';
+  res.writeHead(200, { 'Content-Type': mimeType, 'Cache-Control': 'no-cache' });
+  res.end(fs.readFileSync(fullPath));
 }
 
 // Serve the built-in tools from <root>/tool/, sandboxed to that folder.
@@ -188,8 +257,29 @@ function handleRequest(req, res) {
     return sendJson(res, 200, { status: 'ok' });
   }
 
+  const markdownDocs = {
+    '/docs/sound.json': { file: 'docs/SOUND_TOOL.md', title: 'Docs — Sound Tool' },
+  };
+  if (markdownDocs[pathname]) {
+    const entry = markdownDocs[pathname];
+    try {
+      const markdown = fs.readFileSync(path.join(getRoot(), entry.file), 'utf8');
+      const data = renderMarkdownDocument(markdown, entry.title);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify(data));
+    } catch (e) {
+      sendError(res, 404, 'Docs file not found: ' + entry.file);
+    }
+    return;
+  }
+
   if (pathname.startsWith('/game/')) {
     return serveGamePreview(req, res, pathname);
+  }
+
+  // Shared TME renderer assets for tools that draw through the game engine.
+  if (pathname === '/tme' || pathname.startsWith('/tme/') || pathname.startsWith('/_font/')) {
+    return serveTmeEngine(req, res, pathname);
   }
 
   // Built-in tools (pixel editor, tile map) live in the repo's tool/ dir
@@ -303,6 +393,27 @@ route('POST','/api/state',async(req,res)=>{
 });
 
 // API Routes
+route('GET', '/api/languages', (req, res) => {
+  try {
+    const list = languages.listLanguages();
+    const fallback = list.some(lang => lang.code === 'en') ? 'en' : (list[0]?.code || 'en');
+    sendJson(res, 200, { default: fallback, languages: list });
+  } catch (e) {
+    sendError(res, 500, e.message);
+  }
+});
+
+route('GET', '/api/language/:code', (req, res) => {
+  try {
+    const data = languages.getLanguage(req.params.code);
+    if (!data) return sendError(res, 404, 'Language not found');
+    res.setHeader('Cache-Control', 'no-store');
+    sendJson(res, 200, data);
+  } catch (e) {
+    sendError(res, 500, e.message);
+  }
+});
+
 route('GET', '/api/version', (req, res) => {
   try {
     const version = fs.readFileSync(path.join(__dirname, '..', 'APP_VERSION'), 'utf8').trim();
@@ -384,7 +495,7 @@ route('POST', '/api/project/open', async (req, res) => {
     }
     const project = projectOpen.loadProject(projectPath);
     if (!project) {
-      return sendJson(res, 200, { error: 'Not a valid project (TME folder not found)' });
+      return sendJson(res, 200, { error: 'Not a valid project (.tmeconfig or legacy TME folder not found)' });
     }
     projectManager.saveProject(project.path);
     activeProjectPath = fs.realpathSync(project.path);
@@ -405,8 +516,92 @@ route('POST', '/api/project/build-config', async (req, res) => {
   try {
     const body = await readBody(req), root = requireProject(body.project);
     if (!Array.isArray(body.exclude)) return sendError(res, 400, 'Excluded folders must be an array.');
-    sendJson(res, 200, { config: projectSettings.save(root, body.exclude, body.studioName) });
+    sendJson(res, 200, { config: projectSettings.save(root, body.exclude, body.native) });
   } catch (error) { sendError(res, error.statusCode || 400, error.message); }
+});
+
+function resolveAndroidAppId(root, requested) {
+  const value = typeof requested === 'string' ? requested.trim() : '';
+  if (value) {
+    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(value)) {
+      const error = new Error('native.appId must be a valid reverse-domain package name (for example com.example.mygame)');
+      error.statusCode = 400;
+      throw error;
+    }
+    return value;
+  }
+  return nativeExport.loadNativeConfig(root).appId;
+}
+
+route('GET', '/api/native/android-key', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const query = url.parse(req.url, true).query;
+    const root = requireProject(query.project);
+    const appId = resolveAndroidAppId(root, query.appId);
+    sendJson(res, 200, androidKeys.signingKeyInfo(appId));
+  } catch (error) {
+    sendError(res, error.statusCode || 400, error.message);
+  }
+});
+
+route('POST', '/api/native/android-key', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const body = await readBody(req);
+    const root = requireProject(body.project);
+    const appId = resolveAndroidAppId(root, body.appId);
+    sendJson(res, 200, androidKeys.createSigningKey(appId, { details: body.details }));
+  } catch (error) {
+    sendError(res, error.statusCode || 400, error.message);
+  }
+});
+
+route('DELETE', '/api/native/android-key', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const body = await readBody(req);
+    const root = requireProject(body.project);
+    const appId = resolveAndroidAppId(root, body.appId);
+    sendJson(res, 200, androidKeys.deleteSigningKey(appId));
+  } catch (error) {
+    sendError(res, error.statusCode || 400, error.message);
+  }
+});
+
+route('GET', '/api/github/info', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const query = url.parse(req.url, true).query;
+    const root = requireProject(query.project);
+    sendJson(res, 200, await githubPush.info(root));
+  } catch (error) {
+    sendError(res, error.statusCode || 400, error.message);
+  }
+});
+
+route('POST', '/api/github/push', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const body = await readBody(req);
+    const root = requireProject(body.project);
+    const result = await githubPush.push(root, { url: body.url, key: body.key, message: body.message });
+    sendJson(res, 200, result);
+  } catch (error) {
+    sendError(res, error.statusCode || 400, error.message);
+  }
+});
+
+route('POST', '/api/github/revert', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const body = await readBody(req);
+    const root = requireProject(body.project);
+    const result = await githubPush.revert(root);
+    sendJson(res, 200, result);
+  } catch (error) {
+    sendError(res, error.statusCode || 400, error.message);
+  }
 });
 
 route('GET', '/api/project/current', (req, res) => {
@@ -634,6 +829,11 @@ route('POST', '/api/files/write', async (req, res) => {
       return sendError(res, 400, 'Project path and file path are required');
     }
 
+    fileSystem.resolveSafe(projectPath, relativePath);
+    const ext = path.extname(relativePath).toLowerCase();
+    if (!PROJECT_EDITABLE_EXTS.has(ext) && !isToolDataPath(relativePath)) {
+      return sendError(res, 400, 'Only .tsl files can be edited; tool project data is allowed separately');
+    }
     fileSystem.writeFile(projectPath, relativePath, content);
     sendJson(res, 200, { success: true });
   } catch (e) {
@@ -649,6 +849,10 @@ route('POST', '/api/files/create', async (req, res) => {
       return sendError(res, 400, 'Project path and file path are required');
     }
 
+    fileSystem.resolveSafe(projectPath, relativePath);
+    if (path.extname(relativePath).toLowerCase() !== '.tsl') {
+      return sendError(res, 400, 'Only .tsl files can be created');
+    }
     fileSystem.createFile(projectPath, relativePath);
     sendJson(res, 200, { success: true });
   } catch (e) {
@@ -679,13 +883,24 @@ route('POST', '/api/files/upload', async (req, res) => {
       return sendError(res, 400, 'Project, path, and data are required');
     }
 
+    fileSystem.resolveSafe(projectPath, relativePath);
+    const ext = path.extname(relativePath).toLowerCase();
+    if (!['.png', '.wav'].includes(ext)) {
+      return sendError(res, 400, 'Only .png and .wav files can be imported');
+    }
+    if (!isBinary) {
+      return sendError(res, 400, 'Image and WAV imports must be binary');
+    }
+    const buffer = Buffer.from(data, 'base64');
+    if (ext === '.png' && !isValidPng(buffer)) {
+      return sendError(res, 400, 'Invalid PNG file header');
+    }
+    if (ext === '.wav' && !isValidWav(buffer)) {
+      return sendError(res, 400, 'Invalid WAV file header');
+    }
     // Same sandbox as every other write: resolveSafe keeps the upload
     // inside the project folder instead of trusting the relative path.
-    if (isBinary) {
-      fileSystem.writeFileBinary(projectPath, relativePath, Buffer.from(data, 'base64'));
-    } else {
-      fileSystem.writeFile(projectPath, relativePath, Buffer.from(data, 'base64').toString('utf-8'));
-    }
+    fileSystem.writeFileBinary(projectPath, relativePath, buffer);
 
     sendJson(res, 200, { success: true });
   } catch (e) {
@@ -701,6 +916,15 @@ route('POST', '/api/files/rename', async (req, res) => {
       return sendError(res, 400, 'Project path, old path, and new name are required');
     }
 
+    const resolvedOld = fileSystem.resolveSafe(projectPath, oldPath);
+    fileSystem.resolveSafe(projectPath, path.join(path.dirname(oldPath), name));
+    if (!fs.statSync(resolvedOld).isDirectory()) {
+      const oldExt = path.extname(oldPath).toLowerCase();
+      const newExt = path.extname(name).toLowerCase();
+      if (oldExt !== newExt || !PROJECT_FILE_EXTS.has(newExt)) {
+        return sendError(res, 400, 'Cannot change a file to another type; rename without changing its extension');
+      }
+    }
     fileSystem.rename(projectPath, oldPath, name);
     sendJson(res, 200, { success: true });
   } catch (e) {
@@ -907,7 +1131,7 @@ route('POST', '/api/export', async (req, res) => {
     const body = await readBody(req);
     const project = requireProject(body.project);
     const platform = String(body.platform || '').toLowerCase();
-    if (platform !== 'linux' && platform !== 'windows') {
+    if (platform !== 'linux' && platform !== 'windows' && platform !== 'web') {
       return sendError(res, 400, 'Unsupported export platform: ' + platform);
     }
 
@@ -952,6 +1176,43 @@ route('POST', '/api/export', async (req, res) => {
     processManager.setExternalPid('export', buildProcess || null);
   } catch (e) {
     sendError(res, e.statusCode || 500, e.message);
+  }
+});
+
+route('POST', '/api/export-native', async (req, res) => {
+  try {
+    const body = await readBody(req);
+    const project = requireProject(body.project);
+    const platform = String(body.platform || '').toLowerCase();
+    if (platform !== 'linux' && platform !== 'windows' && platform !== 'android') {
+      return sendError(res, 400, 'Unsupported native export platform: ' + platform);
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive'
+    });
+    const send = (data, type) => {
+      res.write('data: ' + JSON.stringify({ type, data }) + '\n\n');
+    };
+    processManager.registerExternal('export-native', 'tmr export ' + platform);
+    send('Exporting native ' + platform + ' game...', 'info');
+    try {
+      const exported = nativeExport.exportNative(project, platform, {
+        root: getRoot(),
+        onLog: (message) => send(message, 'info')
+      });
+      processManager.markExternalDone('export-native', true, 0);
+      send(JSON.stringify({ success: true, ...exported }), 'end');
+    } catch (exportError) {
+      processManager.markExternalDone('export-native', false, null);
+      send(exportError.message || 'Native export failed', 'error');
+      send(JSON.stringify({ success: false }), 'end');
+    }
+    res.end();
+  } catch (e) {
+    if (!res.headersSent) sendError(res, e.statusCode || 500, e.message);
+    else res.end();
   }
 });
 
@@ -1130,6 +1391,44 @@ route('POST', '/api/process/:id/kill', async (req, res) => {
       return sendError(res, 400, result.error);
     }
     sendJson(res, 200, result);
+  } catch (e) {
+    sendError(res, 500, e.message);
+  }
+});
+
+// Sound Tool microphone capture runs in Node over PipeWire/PulseAudio
+// (pactl/parec), matching TMS, because the TMA content shell denies getUserMedia.
+route('GET', '/api/sound/audio/sources', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    sendJson(res, 200, await soundAudio.listMicrophones());
+  } catch (e) {
+    sendError(res, 500, e.message);
+  }
+});
+
+route('POST', '/api/sound/audio/record/start', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const body = await readBody(req);
+    if (body.device !== undefined && typeof body.device !== 'string') {
+      return sendError(res, 400, 'Invalid microphone selection');
+    }
+    sendJson(res, 200, await soundAudio.start(body.device || ''));
+  } catch (e) {
+    sendError(res, 500, e.message);
+  }
+});
+
+route('GET', '/api/sound/audio/record/poll', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  sendJson(res, 200, soundAudio.poll());
+});
+
+route('POST', '/api/sound/audio/record/stop', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    sendJson(res, 200, await soundAudio.stop());
   } catch (e) {
     sendError(res, 500, e.message);
   }

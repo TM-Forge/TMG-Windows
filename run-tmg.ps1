@@ -20,9 +20,16 @@ if (-not (Test-Path -LiteralPath $tma)) {
 if (-not (Test-Path -LiteralPath $serverEntry)) {
   throw "server not found: $serverEntry"
 }
-$node = Get-Command node -ErrorAction SilentlyContinue
-if (-not $node) {
-  throw 'node not found on PATH - install Node.js 18.17 or newer first'
+$bundledNode = Join-Path $root 'node.exe'
+$nodePath = $null
+if (Test-Path -LiteralPath $bundledNode) {
+  $nodePath = $bundledNode
+} else {
+  $node = Get-Command node -ErrorAction SilentlyContinue
+  if ($node) { $nodePath = $node.Path }
+}
+if (-not $nodePath) {
+  throw 'bundled Node runtime not found (expected node.exe beside run-tmg.ps1)'
 }
 
 $port = if ($env:TMG_PORT) { [int]$env:TMG_PORT } else { 8652 }
@@ -51,7 +58,7 @@ if (Test-TmgHealth $port) {
   $env:TMG_PORT = "$port"
   $serverLog = Join-Path ([IO.Path]::GetTempPath()) "tmg-server-$([guid]::NewGuid().ToString('N')).log"
   $errLog = "$serverLog.err"
-  $serverProcess = Start-Process -FilePath $node.Path `
+  $serverProcess = Start-Process -FilePath $nodePath `
     -ArgumentList "`"$serverEntry`"" `
     -WorkingDirectory $root -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput $serverLog -RedirectStandardError $errLog

@@ -125,7 +125,7 @@
 
   function renderGraph() {
     if (!canvasEl) return;
-    const ctx = canvasEl.getContext('2d');
+    const ctx = canvasEl.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
     const w = canvasEl.width;
     const h = canvasEl.height;
@@ -160,7 +160,7 @@
     const gpuSub = [
       gpu.vramUsedMb != null ? `${gpu.vramUsedMb}/${gpu.vramTotalMb || '?'} MB VRAM` : null,
       gpu.tempC != null ? `${gpu.tempC} C` : null,
-    ].filter(Boolean).join(' · ') || 'System telemetry';
+    ].filter(Boolean).join(' · ') || 'DRM sysfs';
 
     const items = [
       { label: 'FPS', val: `${Math.round(state.frame.fps)}`, sub: `1% low ${Math.round(state.frame.low1Fps)} · ${formatNum(state.frame.frameMs)}ms` },
@@ -204,7 +204,7 @@
     }
   }
 
-  // Connect to /api/perf/stream SSE for system CPU/RAM/GPU telemetry
+  // Connect to /api/perf/stream SSE for Linux CPU/RAM/GPU telemetry
   function startSystemStream() {
     if (state.es) return;
     try {

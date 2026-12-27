@@ -2,6 +2,11 @@
 // Date: 2026-09-22 20:55 +0700
 
 (function() {
+  function tr(key, fallback, vars) {
+    const i18n = window.TmgI18n;
+    if (!i18n) return fallback;
+    return vars && i18n.format ? i18n.format(key, vars, fallback) : i18n.t(key, fallback);
+  }
   const explorerContent = document.getElementById('explorer-content');
   let currentProject = null;
   let contextMenu = null;
@@ -38,16 +43,16 @@
     // Multi-selection: only Delete is safe to run — Open/Rename act on a
     // single item and misbehave when several are selected.
     const menuItems = multi
-      ? [{ label: 'Delete ' + selectedPaths.size + ' items', action: () => deleteSelected() }]
+      ? [{ label: tr('explorer.deleteItems', 'Delete {count} items', { count: selectedPaths.size }), action: () => deleteSelected() }]
       : [
-          { label: 'Open', action: () => openItem(item) },
-          { label: 'Rename', action: () => renameItem(item) },
-          { label: 'Delete', action: () => deleteItem(item) }
+          { label: tr('explorer.open', 'Open'), action: () => openItem(item) },
+          { label: tr('explorer.rename', 'Rename'), action: () => renameItem(item) },
+          { label: tr('explorer.delete', 'Delete'), action: () => deleteItem(item) }
         ];
 
     if (!multi && item.type === 'folder') {
-      menuItems.push({ label: 'New File', action: () => showInlineInput('file', item.path) });
-      menuItems.push({ label: 'New Folder', action: () => showInlineInput('folder', item.path) });
+      menuItems.push({ label: tr('explorer.newFile', 'New File'), action: () => showInlineInput('file', item.path) });
+      menuItems.push({ label: tr('explorer.newFolder', 'New Folder'), action: () => showInlineInput('folder', item.path) });
     }
 
     menuItems.forEach(menuItem => {
@@ -173,8 +178,9 @@
   function openFile(filePath) {
     if (!currentProject) return;
 
-    // Images open as a preview: the editor fetches the raw bytes itself
-    if (window.editor && window.editor.isImageFile && window.editor.isImageFile(filePath)) {
+    // Images and WAV files open in their own viewer; the editor fetches the bytes.
+    if (window.editor && ((window.editor.isImageFile && window.editor.isImageFile(filePath)) ||
+        (window.editor.isAudioFile && window.editor.isAudioFile(filePath)))) {
       window.editor.openFile(filePath, undefined, { noFocus: true });
       if (window.saveUIState) window.saveUIState();
       return;
@@ -336,7 +342,7 @@
     const roots = paths.filter(p => !paths.some(q => q !== p && p.indexOf(q + '/') === 0));
     const label = roots.length === 1 ? roots[0].split('/').pop() : roots.length + ' items';
 
-    window.showConfirm('Delete ' + label + '?').then(ok => {
+    window.showConfirm(tr('explorer.deleteConfirm', 'Delete {label}?', { label })).then(ok => {
       if (!ok) return;
 
       const parents = new Set();
@@ -383,7 +389,18 @@
     });
   }
 
-  const SKIP_DIRS = ['TME', 'TSL'];
+  const SKIP_DIRS = ['TME', 'TSL', 'sound'];
+  const ALLOWED_FILE_EXTS = ['tsl', 'png', 'wav'];
+
+  function isVisibleEntry(item) {
+    if (!item) return false;
+    if (item.type === 'folder') {
+      return !item.name.startsWith('.') && SKIP_DIRS.indexOf(item.name) === -1;
+    }
+    const dot = item.name.lastIndexOf('.');
+    if (dot < 0) return false;
+    return ALLOWED_FILE_EXTS.indexOf(item.name.slice(dot + 1).toLowerCase()) !== -1;
+  }
 
   function compareEntries(a, b) {
     if (a.type === b.type) return a.name.localeCompare(b.name);
@@ -505,7 +522,7 @@
     const existingPaths = new Set(Array.from(parentEl.children, child => child.dataset.path));
 
     items.forEach(item => {
-      if (item.type === 'folder' && (item.name.startsWith('.') || SKIP_DIRS.indexOf(item.name) !== -1)) return;
+      if (!isVisibleEntry(item)) return;
       item.path = basePath ? basePath + '/' + item.name : item.name;
       if (!existingPaths.has(item.path)) {
         parentEl.appendChild(buildItem(item));
@@ -715,7 +732,7 @@
         if (!data.entries || !ul.isConnected) return;
         if (!currentProject || currentProject.path !== proj.path) return;
 
-        const entries = data.entries.filter(it => !(it.type === 'folder' && (it.name.startsWith('.') || SKIP_DIRS.indexOf(it.name) !== -1)));
+        const entries = data.entries.filter(isVisibleEntry);
         entries.forEach(it => { it.path = folderPath ? folderPath + '/' + it.name : it.name; });
 
         const serverPaths = {};
@@ -760,7 +777,7 @@
     currentProject = null;
     selectedFolderPath = null;
     clearSelection();
-    explorerContent.innerHTML = '<div class="explorer-empty">No project opened</div>';
+    explorerContent.innerHTML = '<div class="explorer-empty">' + tr('explorer.empty', 'No project opened') + '</div>';
   }
 
   // Check for new/removed files in every loaded folder while a project is
@@ -816,6 +833,11 @@
       const name = input.value.trim();
       if (commit && name && (name === '.' || name === '..' || /[\\/]/.test(name))) {
         input.setCustomValidity('Enter a name without slashes, . or ..');
+        input.reportValidity();
+        return;
+      }
+      if (commit && type === 'file' && name && !name.toLowerCase().endsWith('.tsl')) {
+        input.setCustomValidity('New files must use the .tsl extension');
         input.reportValidity();
         return;
       }

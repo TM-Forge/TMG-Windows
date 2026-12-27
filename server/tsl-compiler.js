@@ -4,39 +4,32 @@
 const fs = require('fs');
 const path = require('path');
 
-const tslModuleCache = new Map(); // projectPath -> { tslPath, tslModule }
+const { getRoot } = require('./paths');
+const tslModuleCache = new Map(); // tslPath -> module
+const BUNDLED_TSL_PATH = path.join(getRoot(), 'TSL', 'src');
 
-function findTSLPath(projectPath) {
-  const tslPath = path.join(projectPath, 'TSL', 'src');
-  return fs.existsSync(path.join(tslPath, 'lexer.js')) ? tslPath : null;
+function findTSLPath(_projectPath) {
+  return fs.existsSync(path.join(BUNDLED_TSL_PATH, 'lexer.js'))
+    ? BUNDLED_TSL_PATH : null;
 }
 
 function loadTSLCompiler(projectPath) {
-  const normalized = path.resolve(projectPath);
-  const cached = tslModuleCache.get(normalized);
-  // Re-resolve every time: the project may have been created/updated since.
-  const tslPath = findTSLPath(projectPath);
-  if (!tslPath) {
-    tslModuleCache.delete(normalized);
-    throw new Error('TSL compiler not found');
-  }
-  if (cached && cached.tslPath === tslPath) return cached.tslModule;
+  // Diagnostics and builds always use the TSL copy embedded in TMG, never
+  // project-local code. The argument is kept for API compatibility.
+  void projectPath;
+  const tslPath = findTSLPath();
+  if (!tslPath) throw new Error('Bundled TSL compiler not found');
+  const cached = tslModuleCache.get(tslPath);
+  if (cached) return cached;
 
   try {
-    // Bust require cache for project-local compiler files so TSL updates
-    // Local engine copies take effect without restarting the studio.
-    for (const mod of ['lexer', 'parser', 'validator', 'generator', 'ast']) {
-      try {
-        const resolved = require.resolve(path.join(tslPath, mod));
-        delete require.cache[resolved];
-      } catch (e) { /* ignore */ }
-    }
     const lexer = require(path.join(tslPath, 'lexer'));
     const parser = require(path.join(tslPath, 'parser'));
     const validator = require(path.join(tslPath, 'validator'));
     const generator = require(path.join(tslPath, 'generator'));
     const ast = require(path.join(tslPath, 'ast'));
     const errors = require(path.join(tslPath, 'errors'));
+    const strict = require(path.join(tslPath, 'strict'));
 
     const tslModule = {
       tokenize: lexer.tokenize,
@@ -44,10 +37,13 @@ function loadTSLCompiler(projectPath) {
       createValidator: validator.createValidator,
       createGenerator: generator.createGenerator,
       Program: ast.Program,
-      formatDiagnostic: errors.formatDiagnostic
+      formatDiagnostic: errors.formatDiagnostic,
+      validateProject: strict.validateProject,
+      validateSource: strict.validateSource,
+      formatErrors: strict.formatErrors
     };
 
-    tslModuleCache.set(normalized, { tslPath, tslModule });
+    tslModuleCache.set(tslPath, tslModule);
     return tslModule;
   } catch (err) {
     throw new Error('Failed to load TSL compiler: ' + err.message);
@@ -71,17 +67,63 @@ function compileTSL(projectPath, source, filename) {
   return { ast, jsCode };
 }
 
+function getStrictDiagnostics(tsl, projectPath, source, filename) {
+  const target = String(filename || 'source.tsl').replace(/\\/g, '/').replace(/^\.\//, '');
+  let result;
+  try {
+    if (projectPath && fs.existsSync(projectPath) && fs.statSync(projectPath).isDirectory()) {
+      result = tsl.validateProject(projectPath, { overrides: { [target]: source } });
+    } else {
+      result = tsl.validateSource(source, target);
+    }
+  } catch (err) {
+    return [{
+      type: 'error',
+      code: 'TSL000',
+      file: target,
+      filename: target,
+      message: err.message || 'Validation failed',
+      hint: '',
+      line: 1,
+      column: 0,
+      sourceLine: ''
+    }];
+  }
+  const targetBase = path.basename(target);
+  const own = result.errors.filter(e => {
+    const file = String(e.file || e.filename || '').replace(/\\/g, '/');
+    return file === target || path.basename(file) === targetBase || result.files.length === 1;
+  });
+  return own.map(e => ({
+    type: 'error',
+    code: e.code || 'TSL200',
+    file: e.file || target,
+    filename: e.file || target,
+    message: e.message,
+    hint: e.hint || '',
+    line: e.line || 1,
+    column: e.column || 0,
+    sourceLine: e.sourceLine || '',
+    snippet: e.snippet || ''
+  }));
+}
+
 function getDiagnostics(projectPath, source, filename) {
   const diagnostics = [];
   let ast = null;
   let tsl = null;
   try { tsl = loadTSLCompiler(projectPath); } catch { /* ignore */ }
 
+  if (tsl && typeof tsl.validateProject === 'function') {
+    return getStrictDiagnostics(tsl, projectPath, source, filename);
+  }
+
   const knownCandidates = [
     'getCanvasSize', 'drawRect', 'drawCircle', 'drawText', 'drawImage', 'clear',
     'key', 'mouse', 'audio', 'print', 'wait', 'listThreads', 'createThread',
     'send', 'stopThread', 'daw', 'self', 'update', 'draw', 'sqrt', 'abs', 'floor',
     'ceil', 'round', 'min', 'max', 'sin', 'cos', 'tan', 'random', 'PI',
+    'text', 'textWidth', 'hitbox', 'checkhit',
   ];
 
   try {
@@ -130,7 +172,7 @@ function getDiagnostics(projectPath, source, filename) {
       'key', 'mouse', 'touch', 'rect', 'image', 'getCanvasSize',
       'audio', 'preload', 'checkpreload', 'preloadfailed', 'unload',
       'setGame', 'fps', 'requestFullscreen', 'exitFullscreen',
-      'setFullscreenCallback', 'hasTabSwitched', 'time',
+      'setFullscreenCallback', 'hasTabSwitched', 'hitbox', 'checkhit', 'time',
       'update', 'draw'
     ]);
 

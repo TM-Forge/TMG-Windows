@@ -1,0 +1,33 @@
+# Verify that a packed TMG-Windows bundle contains every offline runtime dependency.
+param(
+  [Parameter(Mandatory = $true)][string]$Bundle
+)
+$ErrorActionPreference = 'Stop'
+
+$root = Split-Path -Parent $PSScriptRoot
+if (-not (Test-Path -LiteralPath $Bundle -PathType Container)) { throw "verify_bundle: bundle not found: $Bundle" }
+$runtimeVersion = (Get-Content -Raw (Join-Path $root 'RUNTIME_VERSION')).Trim()
+$required = @(
+  'run-tmg.bat', 'run-tmg.ps1', 'install.bat', 'install.ps1',
+  'tma.exe', 'node.exe', 'node-linux', 'NODE_VERSION', 'RUNTIME_VERSION', 'APP_VERSION',
+  'server\server.js', 'server\native\export.js', 'server\native\apksign.js',
+  'public\lang\tmg.en', 'public\lang\tmg.th',
+  'tool\sound\index.html', 'tool\sound\audio-core.js',
+  'docs\SOUND_TOOL.md', 'docs\NATIVE_EXPORT.md',
+  'TME\tme\templates\web\_font\kanit.png', 'TME\tme\templates\web\_font\kanit.js',
+  'tma-linux\tma',
+  "runtimes\$runtimeVersion\tmr-linux",
+  "runtimes\$runtimeVersion\tmr-windows.exe",
+  "runtimes\$runtimeVersion\tmr-windows-setup.exe",
+  "runtimes\$runtimeVersion\tmr-android-template.apk",
+  "runtimes\$runtimeVersion\tmr-manifest.json"
+)
+foreach ($rel in $required) {
+  if (-not (Test-Path -LiteralPath (Join-Path $Bundle $rel))) {
+    throw "verify_bundle: missing embedded file: $rel"
+  }
+}
+$nodeExe = Join-Path $Bundle 'node.exe'
+$versionOutput = & $nodeExe --version
+if ($LASTEXITCODE -ne 0) { throw 'verify_bundle: bundled node.exe does not run' }
+Write-Host "verify_bundle: OK ($Bundle, node $versionOutput)"

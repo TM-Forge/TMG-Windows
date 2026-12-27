@@ -150,15 +150,25 @@ async function _loadImage(path) {
   });
 }
 
-function _createTexture(gl, img) {
+function _createTexture(gl, img, linear) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const filter = linear ? gl.LINEAR : gl.NEAREST;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  const pot = img.width > 0 && (img.width & (img.width - 1)) === 0 &&
+              img.height > 0 && (img.height & (img.height - 1)) === 0;
+  if (linear && pot) {
+    // The baked glyph atlas is much larger than UI text sizes; mipmaps keep
+    // downscaled Kanit text smooth instead of aliased/pixelated.
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  } else {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  }
   return texture;
 }
 
@@ -205,7 +215,7 @@ function _getOrCreateTexture(path) {
     .then((img) => {
       loadedWidth = img.width;
       loadedHeight = img.height;
-      return _createTexture(TEMF._gl, img);
+      return _createTexture(TEMF._gl, img, !!path && path.endsWith('_font/kanit.png'));
     })
     .then((texture) => {
       entry.status = 'loaded';
@@ -340,9 +350,11 @@ function _createRenderer() {
     attribute vec4 aData0; // x, y, w, h
     attribute vec4 aData1; // u0, v0, u1, v1
     attribute vec4 aData2; // rotation, scale, alpha, padding
+    attribute vec4 aColor;
     uniform vec2 uCanvasSize;
     varying vec2 vUV;
     varying float vAlpha;
+    varying vec4 vColor;
     void main() {
       vec2 pos = aData0.xy + aCorner * aData0.zw;
       vUV = mix(aData1.xy, aData1.zw, aCorner); // corner (0,0)=top-left samples (u0,v0)=top-left of image
@@ -356,6 +368,7 @@ function _createRenderer() {
       float py = 1.0 - (pos.y / uCanvasSize.y) * 2.0;
       gl_Position = vec4(px, py, 0.0, 1.0);
       vAlpha = aData2.z;
+      vColor = aColor;
     }
   `;
 
@@ -364,14 +377,15 @@ function _createRenderer() {
     uniform sampler2D uTexture;
     varying vec2 vUV;
     varying float vAlpha;
+    varying vec4 vColor;
     void main() {
       vec4 texColor = texture2D(uTexture, vUV);
-      gl_FragColor = vec4(texColor.rgb, texColor.a * vAlpha);
+      gl_FragColor = vec4(texColor.rgb * vColor.rgb, texColor.a * vAlpha * vColor.a);
     }
   `;
 
   const imgProg = _linkProgram(gl, _compileShader(gl, gl.VERTEX_SHADER, imgVS), _compileShader(gl, gl.FRAGMENT_SHADER, imgFS));
-  const imgLocs = _getLocations(gl, imgProg, ['aCorner', 'aData0', 'aData1', 'aData2'], ['uCanvasSize', 'uTexture']);
+  const imgLocs = _getLocations(gl, imgProg, ['aCorner', 'aData0', 'aData1', 'aData2', 'aColor'], ['uCanvasSize', 'uTexture']);
   TEMF._imageProgram = imgProg;
   TEMF._imageLocs = imgLocs;
 
@@ -381,7 +395,7 @@ function _createRenderer() {
 
   TEMF._imageInstanceBuffer = gl.createBuffer();
   const imageMax = TEMF._imageMax;
-  TEMF._imageScratch = new Float32Array(imageMax * 12); // 12 floats/instance: x,y,w,h,u0,v0,u1,v1,rotation,scale,alpha,pad
+  TEMF._imageScratch = new Float32Array(imageMax * 16); // 16 floats/instance: x,y,w,h,u0,v0,u1,v1,rotation,scale,alpha,pad,r,g,b,a
 }
 
 async function initWebGL() {
@@ -477,7 +491,137 @@ function _image(path, x, y, rotation, scale, alpha, cropX, cropY, cropEndX, crop
     alpha: optAlpha,
     rotation: optRotation,
     scale: optScale,
+    color: [1, 1, 1, 1],
   });
+}
+
+
+let _fontWarned = false;
+
+async function _loadFont() {
+  if (TEMF._font) return TEMF._font;
+  try {
+    const mod = await import('./_font/kanit.js');
+    if (!mod || !mod.TEMF_FONT) throw new Error('invalid font table');
+    TEMF._font = mod.TEMF_FONT;
+    _loadImage('_font/kanit.png').then((img) => {
+      TEMF._imageElements.set('_font/kanit.png', img);
+      _getOrCreateTexture('_font/kanit.png');
+    }).catch((err) => console.warn('TEMF font atlas unavailable:', err.message));
+    return TEMF._font;
+  } catch (err) {
+    console.warn('TEMF font data unavailable; run tools/bake_font.py:', err.message);
+    return null;
+  }
+}
+
+function _fontGroups(text) {
+  const chars = Array.from(text);
+  const out = [];
+  let i = 0;
+  while (i < chars.length) {
+    let found = null;
+    for (let len = Math.min(3, chars.length - i); len >= 1; len--) {
+      const key = chars.slice(i, i + len).join('');
+      if (TEMF._font.groups[key]) {
+        found = { key, len };
+        break;
+      }
+    }
+    if (found) {
+      out.push(found);
+      i += found.len;
+    } else {
+      out.push({ key: chars[i], len: 1 });
+      if (!_fontWarned) {
+        _fontWarned = true;
+        console.warn('TEMF font has no glyph for character:', chars[i]);
+      }
+      i++;
+    }
+  }
+  return out;
+}
+
+function _measureLine(line, scale) {
+  const f = TEMF._font;
+  let width = 0;
+  for (const { key, len } of _fontGroups(line)) {
+    const run = f.groups[key];
+    if (run) {
+      for (const entry of run) width += entry[1] * scale;
+    } else {
+      const ch = Array.from(line).slice(0, len).join('');
+      const single = f.groups[ch];
+      if (single) for (const entry of single) width += entry[1] * scale;
+      else width += f.size * 0.6 * scale;
+    }
+  }
+  return width;
+}
+
+function _text(str, x, y, size, color) {
+  const f = TEMF._font;
+  if (!f) return;
+  const value = String(str == null ? '' : str);
+  const fontSize = (typeof size === 'number' && size > 0) ? size : 16;
+  const scale = fontSize / f.size;
+  const rgba = _parseColor(color || '#ffffff');
+  const lines = value.split('\n');
+  let baselineY = y + f.baseline * scale;
+  const atlasW = f.atlasWidth, atlasH = f.atlasHeight;
+  for (const line of lines) {
+    let penX = x;
+    for (const { key, len } of _fontGroups(line)) {
+      let run = f.groups[key];
+      if (!run) {
+        const ch = Array.from(line).slice(0, len).join('');
+        run = f.groups[ch] || [];
+      }
+      for (const [gid, adv, xoff, yoff] of run) {
+        const glyph = f.glyphs[String(gid)];
+        if (glyph) {
+          const [gx, gy, gw, gh, left, top] = glyph;
+          if (gw > 0 && gh > 0 && TEMF._drawList.length < TEMF._rectMax) {
+            TEMF._drawList.push({
+              type: 'image',
+              path: '_font/kanit.png',
+              x: penX + (xoff + left) * scale,
+              y: baselineY - (yoff + top) * scale,
+              width: gw * scale,
+              height: gh * scale,
+              u0: gx / atlasW,
+              v0: gy / atlasH,
+              u1: (gx + gw) / atlasW,
+              v1: (gy + gh) / atlasH,
+              alpha: 1,
+              rotation: 0,
+              scale: 1,
+              color: [rgba[0], rgba[1], rgba[2], rgba[3]],
+            });
+          }
+        }
+        penX += adv * scale;
+      }
+    }
+    baselineY += f.lineHeight * scale;
+  }
+}
+
+function text(str, x, y, size, color) {
+  _text(str, x, y, size, color);
+}
+
+function textWidth(str, size) {
+  const f = TEMF._font;
+  if (!f) return 0;
+  const fontSize = (typeof size === 'number' && size > 0) ? size : 16;
+  const scale = fontSize / f.size;
+  let maxWidth = 0;
+  for (const line of String(str == null ? '' : str).split('\n')) {
+    maxWidth = Math.max(maxWidth, _measureLine(line, scale));
+  }
+  return maxWidth;
 }
 
 function _drawRects(rects, locs) {
@@ -537,18 +681,23 @@ function _drawImageBatch(texture, items, locs) {
   const data = TEMF._imageScratch; // reused every call/frame, no per-draw allocation
   for (let i = 0; i < count; i++) {
     const item = items[i];
-    data[i * 12 + 0] = item.x;
-    data[i * 12 + 1] = item.y;
-    data[i * 12 + 2] = item.width;
-    data[i * 12 + 3] = item.height;
-    data[i * 12 + 4] = item.u0 || 0;
-    data[i * 12 + 5] = item.v0 || 0;
-    data[i * 12 + 6] = item.u1 || 1;
-    data[i * 12 + 7] = item.v1 || 1;
-    data[i * 12 + 8] = item.rotation || 0;
-    data[i * 12 + 9] = item.scale || 1;
-    data[i * 12 + 10] = item.alpha || 1;
-    data[i * 12 + 11] = 0; // padding, unused
+    const c = item.color || [1, 1, 1, 1];
+    data[i * 16 + 0] = item.x;
+    data[i * 16 + 1] = item.y;
+    data[i * 16 + 2] = item.width;
+    data[i * 16 + 3] = item.height;
+    data[i * 16 + 4] = item.u0 || 0;
+    data[i * 16 + 5] = item.v0 || 0;
+    data[i * 16 + 6] = item.u1 || 1;
+    data[i * 16 + 7] = item.v1 || 1;
+    data[i * 16 + 8] = item.rotation || 0;
+    data[i * 16 + 9] = item.scale || 1;
+    data[i * 16 + 10] = item.alpha || 1;
+    data[i * 16 + 11] = 0;
+    data[i * 16 + 12] = c[0];
+    data[i * 16 + 13] = c[1];
+    data[i * 16 + 14] = c[2];
+    data[i * 16 + 15] = c[3];
   }
 
   gl.useProgram(TEMF._imageProgram);
@@ -560,8 +709,8 @@ function _drawImageBatch(texture, items, locs) {
   ext.vertexAttribDivisorANGLE(locs.aCorner, 0);
 
   gl.bindBuffer(gl.ARRAY_BUFFER, TEMF._imageInstanceBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, data.buffer, gl.DYNAMIC_DRAW, 0, count * 12 * 4);
-  const stride = 12 * 4;
+  gl.bufferData(gl.ARRAY_BUFFER, data.buffer, gl.DYNAMIC_DRAW, 0, count * 16 * 4);
+  const stride = 16 * 4;
   gl.enableVertexAttribArray(locs.aData0);
   gl.vertexAttribPointer(locs.aData0, 4, gl.FLOAT, false, stride, 0);
   ext.vertexAttribDivisorANGLE(locs.aData0, 1);
@@ -571,6 +720,9 @@ function _drawImageBatch(texture, items, locs) {
   gl.enableVertexAttribArray(locs.aData2);
   gl.vertexAttribPointer(locs.aData2, 4, gl.FLOAT, false, stride, 32);
   ext.vertexAttribDivisorANGLE(locs.aData2, 1);
+  gl.enableVertexAttribArray(locs.aColor);
+  gl.vertexAttribPointer(locs.aColor, 4, gl.FLOAT, false, stride, 48);
+  ext.vertexAttribDivisorANGLE(locs.aColor, 1);
 
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -638,58 +790,146 @@ function _draw() {
   TEMF._drawList.length = 0;
 }
 
-// ============================================================
-// Input: keyboard
-// ============================================================
+function _releaseAllInput() {
+  TEMF._keyPressed.clear();
+  for (const [, state] of TEMF._mouseButtons) {
+    state.down = false;
+  }
+  for (const slot of TEMF._touchSlots) {
+    _touchWipeSlot(slot);
+  }
+  TEMF._touchPointerToSlot.clear();
+}
+
+function _unlockAudio() {
+  try {
+    if (!TEMF._audioContext) _initAudio();
+    if (TEMF._audioContext && TEMF._audioContext.state === 'suspended') {
+      const resume = TEMF._audioContext.resume();
+      if (resume && typeof resume.catch === 'function') resume.catch(() => {});
+    }
+  } catch (e) {}
+}
+
+const _KEY_ALIASES = {
+  'SPACE': ' ', 'ENTER': 'enter', 'ESC': 'escape', 'CTRL': 'control',
+  'SHIFT': 'shift', 'ALT': 'alt', 'META': 'meta', 'FN': 'fn',
+  'CAPSLOCK': 'capslock', 'NUMLOCK': 'numlock', 'SCROLLLOCK': 'scrolllock',
+  'TAB': 'tab', 'UP': 'arrowup', 'DOWN': 'arrowdown', 'LEFT': 'arrowleft',
+  'RIGHT': 'arrowright', 'HOME': 'home', 'END': 'end', 'PAGEUP': 'pageup',
+  'PAGEDOWN': 'pagedown', 'BACKSPACE': 'backspace', 'DELETE': 'delete',
+  'INSERT': 'insert', 'CLEAR': 'clear', 'PAUSE': 'pause',
+  'PRINTSCREEN': 'printscreen',
+  'NUMPAD0': 'numpad0', 'NUMPAD1': 'numpad1', 'NUMPAD2': 'numpad2',
+  'NUMPAD3': 'numpad3', 'NUMPAD4': 'numpad4', 'NUMPAD5': 'numpad5',
+  'NUMPAD6': 'numpad6', 'NUMPAD7': 'numpad7', 'NUMPAD8': 'numpad8',
+  'NUMPAD9': 'numpad9', 'NUMPADADD': 'numpadadd',
+  'NUMPADSUB': 'numpadsubtract', 'NUMPADMUL': 'numpadmultiply',
+  'NUMPADDIV': 'numpaddivide', 'NUMPADDEC': 'numpaddecimal',
+  'NUMPADENTER': 'numpadenter', 'NUMPADEQUAL': 'numpadequal',
+  'NUMPADCOMMA': 'numpadcomma', 'NUMPADPARENLEFT': 'numpadparenleft',
+  'NUMPADPARENRIGHT': 'numpadparenright'
+};
+
+function _keyEventNames(e) {
+  const names = [];
+  if (typeof e.key === 'string') {
+    const key = e.key === ' ' ? ' ' : e.key.toLowerCase();
+    names.push(key);
+    if (e.key.length === 1 && e.key.charCodeAt(0) > 127 && e.code) {
+      if (/^Key[A-Z]$/.test(e.code)) names.push(e.code.slice(3).toLowerCase());
+      else if (/^Digit[0-9]$/.test(e.code)) names.push(e.code.slice(5));
+    }
+  }
+  if (typeof e.code === 'string') {
+    names.push(e.code.toLowerCase());
+    if (/^Key[A-Z]$/.test(e.code)) names.push(e.code.slice(3).toLowerCase());
+    if (/^Digit[0-9]$/.test(e.code)) names.push(e.code.slice(5));
+  }
+  return names;
+}
 
 function _initKeyboard() {
   if (typeof window === 'undefined') return;
 
-  window.addEventListener('keydown', (e) => {
-    TEMF._keyPressed.add(e.key.toLowerCase());
-  });
+  const canvas = TEMF._canvas || document.getElementById('game');
+  if (!canvas) return;
 
-  window.addEventListener('keyup', (e) => {
-    TEMF._keyPressed.delete(e.key.toLowerCase());
+  canvas.tabIndex = 0;
+  for (const type of ['keydown', 'keypress', 'keyup']) {
+    canvas.addEventListener(type, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      _unlockAudio();
+      const names = _keyEventNames(e);
+      if (type === 'keyup') {
+        for (const name of names) TEMF._keyPressed.delete(name);
+      } else {
+        for (const name of names) TEMF._keyPressed.add(name);
+      }
+    }, { passive: false });
+  }
+  canvas.addEventListener('blur', _releaseAllInput);
+  canvas.addEventListener('pointerdown', () => {
+    if (typeof canvas.focus === 'function') canvas.focus();
   });
+  if (typeof canvas.focus === 'function') canvas.focus();
 }
 
 function key(key) {
   if (typeof key === 'number') {
-    if (key >= 0 && key <= 9) key = 'Digit' + key;
-    else key = String(key);
-  } else if (typeof key === 'string') {
-    key = key.trim().toUpperCase();
-    if (key.length === 1 && /[A-Z0-9]/.test(key)) {
-      key = key.toLowerCase();
-    } else {
-      const map = {
-        'SPACE': ' ', 'ENTER': 'Enter', 'ESC': 'Escape',
-        'CTRL': 'Control', 'SHIFT': 'Shift', 'ALT': 'Alt', 'META': 'Meta',
-        'FN': 'Fn', 'CAPSLOCK': 'CapsLock', 'NUMLOCK': 'NumLock', 'SCROLLLOCK': 'ScrollLock',
-        'TAB': 'Tab',
-        'UP': 'ArrowUp', 'DOWN': 'ArrowDown', 'LEFT': 'ArrowLeft', 'RIGHT': 'ArrowRight',
-        'HOME': 'Home', 'END': 'End', 'PAGEUP': 'PageUp', 'PAGEDOWN': 'PageDown',
-        'BACKSPACE': 'Backspace', 'DELETE': 'Delete', 'INSERT': 'Insert', 'CLEAR': 'Clear',
-        'PAUSE': 'Pause', 'PRINTSCREEN': 'PrintScreen',
-        'NUMPAD0': 'Numpad0', 'NUMPAD1': 'Numpad1', 'NUMPAD2': 'Numpad2', 'NUMPAD3': 'Numpad3',
-        'NUMPAD4': 'Numpad4', 'NUMPAD5': 'Numpad5', 'NUMPAD6': 'Numpad6', 'NUMPAD7': 'Numpad7',
-        'NUMPAD8': 'Numpad8', 'NUMPAD9': 'Numpad9',
-        'NUMPADADD': 'NumpadAdd', 'NUMPADSUB': 'NumpadSubtract', 'NUMPADMUL': 'NumpadMultiply',
-        'NUMPADDIV': 'NumpadDivide', 'NUMPADDEC': 'NumpadDecimal', 'NUMPADENTER': 'NumpadEnter',
-        'NUMPADEQUAL': 'NumpadEqual', 'NUMPADCOMMA': 'NumpadComma',
-        'NUMPADPARENLEFT': 'NumpadParenLeft', 'NUMPADPARENRIGHT': 'NumpadParenRight',
-      };
-      key = map[key] || key;
+    if (key >= 0 && key <= 9) {
+      return TEMF._keyPressed.has('digit' + key) || TEMF._keyPressed.has(String(key));
     }
+    return TEMF._keyPressed.has(String(key).toLowerCase());
   }
-  return TEMF._keyPressed.has(key);
+  if (typeof key !== 'string') return false;
+  if (key === ' ' || key === '') return TEMF._keyPressed.has(' ');
+  const upper = key.trim().toUpperCase();
+  let target;
+  if (key.length === 1 && /[A-Za-z0-9]/.test(key)) {
+    target = key.toLowerCase();
+  } else if (_KEY_ALIASES[upper]) {
+    target = _KEY_ALIASES[upper];
+  } else {
+    target = key.trim().toLowerCase();
+  }
+  return TEMF._keyPressed.has(target);
+}
+
+// ============================================================
+// Input: position hit-test and collision helpers
+// Pure geometry returning boolean; no allocations.
+// ============================================================
+function hitbox(x, y, boxX, boxY, boxWidth, boxHeight) {
+  if (typeof x !== 'number' || typeof y !== 'number' ||
+      typeof boxX !== 'number' || typeof boxY !== 'number' ||
+      typeof boxWidth !== 'number' || typeof boxHeight !== 'number') return false;
+  if (!Number.isFinite(x) || !Number.isFinite(y) ||
+      !Number.isFinite(boxX) || !Number.isFinite(boxY) ||
+      !Number.isFinite(boxWidth) || !Number.isFinite(boxHeight)) return false;
+  if (boxWidth <= 0 || boxHeight <= 0) return false;
+  // Half-open [x, x+width) x [y, y+height) so touching edges do not double-hit.
+  return x >= boxX && x < boxX + boxWidth && y >= boxY && y < boxY + boxHeight;
+}
+
+function checkhit(ax, ay, aw, ah, bx, by, bw, bh) {
+  if (typeof ax !== 'number' || typeof ay !== 'number' ||
+      typeof aw !== 'number' || typeof ah !== 'number' ||
+      typeof bx !== 'number' || typeof by !== 'number' ||
+      typeof bw !== 'number' || typeof bh !== 'number') return false;
+  if (!Number.isFinite(ax) || !Number.isFinite(ay) ||
+      !Number.isFinite(aw) || !Number.isFinite(ah) ||
+      !Number.isFinite(bx) || !Number.isFinite(by) ||
+      !Number.isFinite(bw) || !Number.isFinite(bh)) return false;
+  if (aw <= 0 || ah <= 0 || bw <= 0 || bh <= 0) return false;
+  // Touch-only edges (ax + aw === bx) are intentionally not a collision.
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
 
 // ============================================================
 // Input: mouse
 // ============================================================
-
 function _initMouse() {
   if (typeof window === 'undefined') return;
 
@@ -698,6 +938,8 @@ function _initMouse() {
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') {
+      _unlockAudio();
+      if (typeof canvas.focus === 'function') canvas.focus();
       TEMF._mouseX = e.offsetX * (canvas.width / canvas.clientWidth);
       TEMF._mouseY = e.offsetY * (canvas.height / canvas.clientHeight);
       const btn = e.button.toString();
@@ -745,6 +987,9 @@ function _initMouse() {
   canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
   });
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); }, { passive: false });
+  canvas.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+  canvas.addEventListener('dragstart', (e) => { e.preventDefault(); });
 }
 
 function _getMouseState(btn) {
@@ -789,6 +1034,8 @@ function _initTouch() {
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'touch') return;
+    _unlockAudio();
+    if (typeof canvas.focus === 'function') canvas.focus();
     const slotIdx = _touchAllocateSlot(e.pointerId);
     if (slotIdx === -1) return; // over the cap — this finger is ignored entirely
     const slot = TEMF._touchSlots[slotIdx];
@@ -964,6 +1211,8 @@ function _playSfx(path, loop) {
     });
   }
 
+  // Acquire one cache reference for this playback; released when it ends/stops.
+  TEMF._audioUsage.set(path, (TEMF._audioUsage.get(path) || 0) + 1);
   return _playSfxInstance(audioBuffer, path, loop);
 }
 
@@ -977,18 +1226,24 @@ function _playSfxInstance(buffer, path, loop) {
     source.start(0);
   } catch (e) {
     console.error('SFX playback failed:', e.message);
+    _releaseAudioIfUnused(path);
     return null;
   }
 
-  const node = { source, type: 'sfx', path };
+  const node = { source, type: 'sfx', path, released: false };
+  node.release = () => {
+    if (node.released) return;
+    node.released = true;
+    const idx = TEMF._sfxNodes.indexOf(node);
+    if (idx !== -1) TEMF._sfxNodes.splice(idx, 1);
+    _releaseAudioIfUnused(path);
+  };
   TEMF._sfxNodes.push(node);
 
   if (!loop) {
     source.onended = () => {
-      const idx = TEMF._sfxNodes.indexOf(node);
-      if (idx !== -1) {
-        TEMF._sfxNodes.splice(idx, 1);
-      }
+      try { source.disconnect(); } catch (e) {}
+      node.release();
     };
   }
 
@@ -1000,11 +1255,15 @@ function _stopSfxNode(node) {
     if (node && node.source) {
       node.source.onended = null;
       node.source.stop();
+      node.source.disconnect();
     }
   } catch (e) {}
-  const idx = TEMF._sfxNodes.indexOf(node);
-  if (idx !== -1) {
-    TEMF._sfxNodes.splice(idx, 1);
+  if (node && typeof node.release === 'function') {
+    node.release();
+  } else {
+    const idx = TEMF._sfxNodes.indexOf(node);
+    if (idx !== -1) TEMF._sfxNodes.splice(idx, 1);
+    if (node && node.path) _releaseAudioIfUnused(node.path);
   }
 }
 
@@ -1023,6 +1282,7 @@ function _stopSfxByPath(path) {
 }
 
 function _releaseAudioIfUnused(path) {
+  if (!path) return;
   let usage = TEMF._audioUsage.get(path) || 0;
   usage--;
   if (usage <= 0) {
@@ -1033,17 +1293,26 @@ function _releaseAudioIfUnused(path) {
   }
 }
 
-function _playBgm(path, loop) {
-  if (!TEMF._audioContext) return;
-  _resumeAudioContext();
-
+function _releaseBgm() {
   if (TEMF._bgmSource) {
     try {
       TEMF._bgmSource.onended = null;
       TEMF._bgmSource.stop();
+      TEMF._bgmSource.disconnect();
     } catch (e) {}
     TEMF._bgmSource = null;
   }
+  if (TEMF._bgmPath) {
+    const path = TEMF._bgmPath;
+    TEMF._bgmPath = null;
+    _releaseAudioIfUnused(path);
+  }
+}
+
+function _playBgm(path, loop) {
+  if (!TEMF._audioContext) return;
+  _resumeAudioContext();
+  _releaseBgm();
 
   const audioBuffer = TEMF._audioCache.get(path);
   if (!audioBuffer) {
@@ -1054,6 +1323,7 @@ function _playBgm(path, loop) {
     });
   }
 
+  TEMF._audioUsage.set(path, (TEMF._audioUsage.get(path) || 0) + 1);
   _playBgmInstance(audioBuffer, loop !== false, path);
 }
 
@@ -1066,22 +1336,15 @@ function _playBgmInstance(buffer, loop, path) {
     source.connect(TEMF._bgmGain);
     source.start(0);
     TEMF._bgmSource = source;
-    if (path) {
-      TEMF._audioUsage.set(path, (TEMF._audioUsage.get(path) || 0) + 1);
-    }
+    TEMF._bgmPath = path || null;
   } catch (e) {
     console.error('BGM playback failed:', e.message);
+    if (path) _releaseAudioIfUnused(path);
   }
 }
 
 function _stopBgm() {
-  if (TEMF._bgmSource) {
-    try {
-      TEMF._bgmSource.onended = null;
-      TEMF._bgmSource.stop();
-    } catch (e) {}
-    TEMF._bgmSource = null;
-  }
+  _releaseBgm();
 }
 
 function _pauseBgm() {
@@ -1131,11 +1394,13 @@ function _cleanupSfxNodes() {
     const node = TEMF._sfxNodes[i];
     if (!node || !node.source) {
       TEMF._sfxNodes.splice(i, 1);
+      if (node && typeof node.release === 'function') node.release();
+      else if (node && node.path) _releaseAudioIfUnused(node.path);
     }
   }
 }
 
-const _AUDIO_EXTS = ['mp3', 'wav', 'ogg', 'weba', 'm4a', 'aac', 'flac', 'wma'];
+const _AUDIO_EXTS = ['wav'];
 
 function _isAudio(path) {
   const ext = path.split('.').pop().toLowerCase();
@@ -1171,6 +1436,7 @@ function preload(resources) {
       paths.map(async (path) => {
         try {
           if (_isAudio(path)) {
+            if (TEMF._audioCache.has(path)) return;
             if (!TEMF._audioContext) _initAudio();
             const buffer = await _loadAudioBuffer(path);
 
@@ -1179,10 +1445,11 @@ function preload(resources) {
               console.error('Preload failed (audio):', path);
             }
           } else {
+            if (TEMF._textureCache.has(path)) return;
             const img = await _loadImage(path);
 
             if (img && TEMF._gl) {
-              const texture = _createTexture(TEMF._gl, img);
+              const texture = _createTexture(TEMF._gl, img, !!path && path.endsWith('_font/kanit.png'));
 
               TEMF._textureCache.set(path, {
                 status: 'loaded',
@@ -1311,40 +1578,33 @@ function gameLoop() {
   requestAnimationFrame(gameLoop);
 }
 
+function _onFocusLost() {
+  TEMF._tabSwitched = true;
+  TEMF._bgmWasPlaying = !!TEMF._bgmSource && TEMF._audioContext && TEMF._audioContext.state === 'running';
+  _setMuted(true);
+  _releaseAllInput();
+}
+
+function _onFocusGain() {
+  _setMuted(false);
+  _releaseAllInput();
+  if (TEMF._bgmWasPlaying) {
+    const isPlayingNow = !!TEMF._bgmSource && TEMF._audioContext && TEMF._audioContext.state === 'running';
+    if (!isPlayingNow) location.reload();
+  }
+}
+
 function _initVisibility() {
-  if (typeof document === 'undefined') return;
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      // จำไว้ว่าเคยสลับออกจาก tab แล้ว (ค่าจะเป็น true ค้างตลอด ไม่รีเซ็ตกลับ)
-      TEMF._tabSwitched = true;
-
-      // จำสถานะไว้ตอนออกจาก tab ว่าตอนนั้นเพลงกำลังเล่นอยู่หรือเปล่า
-      TEMF._bgmWasPlaying = !!TEMF._bgmSource && TEMF._audioContext && TEMF._audioContext.state === 'running';
-    }
-
-    _setMuted(document.hidden);
-
-    if (!document.hidden) {
-      // เคลียร์ input ค้าง เพราะ keyup/pointerup อาจไม่ยิงมาถึงตอนอยู่นอก tab
-      TEMF._keyPressed.clear();
-      for (const [, state] of TEMF._mouseButtons) {
-        state.down = false;
-      }
-      for (const slot of TEMF._touchSlots) {
-        _touchWipeSlot(slot);
-      }
-      TEMF._touchPointerToSlot.clear();
-
-      // ถ้าตอนออกไปเพลงกำลังเล่นอยู่ แต่กลับมาแล้วไม่เล่นแล้ว ให้ reload หน้าเว็บ
-      if (TEMF._bgmWasPlaying) {
-        const isPlayingNow = !!TEMF._bgmSource && TEMF._audioContext && TEMF._audioContext.state === 'running';
-        if (!isPlayingNow) {
-          location.reload();
-        }
-      }
-    }
-  });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) _onFocusLost();
+      else _onFocusGain();
+    });
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('blur', _onFocusLost);
+    window.addEventListener('focus', _onFocusGain);
+  }
 }
 
 function _bootstrap() {
@@ -1356,7 +1616,8 @@ function _bootstrap() {
   TEMF._lastTime = 0;
   TEMF._started = true;
 
-  initWebGL().then(() => {
+  initWebGL().then(async () => {
+    await _loadFont();
     window.addEventListener('orientationchange', resizeCanvas);
     window.addEventListener('resize', resizeCanvas);
     _initKeyboard();
@@ -1455,20 +1716,19 @@ function unload(path) {
     }
 
     TEMF._textureCache.delete(path);
+    TEMF._pendingImageDraws = TEMF._pendingImageDraws.filter(d => d.path !== path);
     return;
   }
 
   if (TEMF._bgmPath === path) {
-    if (TEMF._bgmSource) {
-      _stopBgm();
-    }
-
+    _releaseBgm();
     TEMF._audioCache.delete(path);
-    TEMF._bgmPath = null;
+    TEMF._audioUsage.delete(path);
     return;
   }
 
-  if (TEMF._audioCache.has(path)) {
+  if (TEMF._audioCache.has(path) || TEMF._audioUsage.has(path)) {
+    _stopSfxByPath(path);
     TEMF._audioCache.delete(path);
     TEMF._audioUsage.delete(path);
     return;
@@ -1496,7 +1756,11 @@ if (typeof window !== 'undefined') {
   window.unload = unload;
   window.rect = _rect;
   window.image = _image;
+  window.text = text;
+  window.textWidth = textWidth;
   window.key = key;
+  window.hitbox = hitbox;
+  window.checkhit = checkhit;
   window.mouse = mouse;
   window.touch = touch;
   window.audio = audio;

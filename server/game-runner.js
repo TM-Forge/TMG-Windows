@@ -4,25 +4,16 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
 const { killProcessTree } = require('./process-tree');
+const https = require('https');
 
 const runningGames = new Map();
 
-function findTmeCli(projectPath) {
-  const possiblePaths = [
-    path.join(projectPath, 'TME', 'tme', 'bin', 'tme'),
-    path.join(projectPath, 'TME', 'tme', 'bin', 'tme.cmd'),
-    path.join(projectPath, 'tme', 'bin', 'tme'),
-    path.join(projectPath, 'tme', 'bin', 'tme.cmd')
-  ];
-
-  for (const p of possiblePaths) {
-    if (fs.existsSync(p)) {
-      return p;
-    }
-  }
-
-  return null;
+function findTmeCli(_projectPath) {
+  const { getRoot } = require('./paths');
+  const bundled = path.join(getRoot(), 'TME', 'tme', 'bin', 'tme');
+  return fs.existsSync(bundled) ? bundled : null;
 }
 
 function findBuildOutput(projectPath) {
@@ -55,13 +46,9 @@ function startGame(projectPath, onStdout, onStderr, onEnd) {
     return null;
   }
 
-  const batch = /\.(cmd|bat)$/i.test(tmeCli);
-  const command = batch ? 'cmd.exe' : process.execPath;
-  const args = batch ? ['/d', '/s', '/c', tmeCli, 'run'] : [tmeCli, 'run'];
-
-  const gameProcess = spawn(command, args, {
+  const gameProcess = spawn(process.execPath, [tmeCli, 'run'], {
     cwd: projectPath,
-    windowsHide: true,
+    windowsHide: process.platform === 'win32',
     stdio: ['ignore', 'pipe', 'pipe']
   });
 

@@ -4,32 +4,40 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { getRoot } = require('./paths');
 
-function findTmeCli(projectPath) {
-  const possiblePaths = [
-    path.join(projectPath, 'TME', 'tme', 'bin', 'tme'),
-    path.join(projectPath, 'TME', 'tme', 'bin', 'tme.cmd'),
-    path.join(projectPath, 'tme', 'bin', 'tme'),
-    path.join(projectPath, 'tme', 'bin', 'tme.cmd')
-  ];
-
-  for (const p of possiblePaths) {
-    if (fs.existsSync(p)) {
-      return p;
-    }
-  }
-
-  return null;
+function findTmeCli(_projectPath) {
+  // Always use the engine bundled with TMG, never project-local TME/TSL.
+  const bundled = path.join(getRoot(), 'TME', 'tme', 'bin', 'tme');
+  return fs.existsSync(bundled) ? bundled : null;
 }
 
-function tmeCommand(tmeCli, action) {
-  if (/\.(cmd|bat)$/i.test(tmeCli)) {
-    return { command: 'cmd.exe', args: ['/d', '/s', '/c', tmeCli, action] };
+function prevalidateProject(projectPath) {
+  try {
+    if (!projectPath || !fs.existsSync(projectPath) || !fs.statSync(projectPath).isDirectory()) return null;
+    const strictPath = path.join(getRoot(), 'TSL', 'src', 'strict.js');
+    if (!fs.existsSync(strictPath)) return null;
+    const strict = require(strictPath);
+    const result = strict.validateProject(projectPath);
+    if (result.ok) return null;
+    return 'TSL validation failed:\n' + strict.formatErrors(result.errors);
+  } catch (err) {
+    return 'TSL validation failed: ' + (err && err.message ? err.message : String(err));
   }
-  return { command: process.execPath, args: [tmeCli, action] };
 }
 
 function runBuild(projectPath, onStdout, onStderr, onEnd) {
+  const validationError = prevalidateProject(projectPath);
+  if (validationError) {
+    if (onStderr) onStderr(validationError + '\n');
+    const error = new Error('TSL validation failed');
+    error.stdout = '';
+    error.stderr = validationError;
+    const ended = { success: false, stdout: '', stderr: validationError };
+    if (onEnd) onEnd(error, ended);
+    return null;
+  }
+
   const tmeCli = findTmeCli(projectPath);
 
   if (!tmeCli) {
@@ -37,12 +45,13 @@ function runBuild(projectPath, onStdout, onStderr, onEnd) {
     return;
   }
 
-  const { command, args } = tmeCommand(tmeCli, 'build');
-  const isWindows = process.platform === 'win32';
+  const command = process.execPath;
+  const args = [tmeCli, 'build', projectPath];
+
   const buildProcess = spawn(command, args, {
     cwd: projectPath,
-    detached: !isWindows,
-    windowsHide: true,
+    detached: process.platform !== 'win32',
+    windowsHide: process.platform === 'win32',
     stdio: ['ignore', 'pipe', 'pipe']
   });
 
@@ -107,4 +116,4 @@ function runBuildSync(projectPath) {
   });
 }
 
-module.exports = { runBuild, runBuildSync, findTmeCli };
+module.exports = { runBuild, runBuildSync, findTmeCli, prevalidateProject };

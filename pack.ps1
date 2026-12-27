@@ -1,13 +1,14 @@
-# Pack TMG-Windows with the latest released TMA-Windows runtime.
+# Pack TMG-Windows as a self-contained, offline-ready bundle. Embeds the
+# TMA-Windows runtime, TMA-Linux runtime (Export Linux), TMR native templates,
+# Node.js runtimes (Windows app + Linux export) and all editor assets.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $root = $PSScriptRoot
 $version = (Get-Content -Raw (Join-Path $root 'APP_VERSION')).Trim()
 if (-not $version) { throw 'APP_VERSION is empty' }
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  throw 'node is required to build TMG-Windows'
-}
+$runtimeVersion = (Get-Content -Raw (Join-Path $root 'RUNTIME_VERSION')).Trim()
+if (-not $runtimeVersion) { throw 'RUNTIME_VERSION is empty' }
 
 $distRoot = if ($env:TMOS_APP_OUTPUT_ROOT) {
   Join-Path $env:TMOS_APP_OUTPUT_ROOT 'TMG'
@@ -70,21 +71,39 @@ try {
   }
   Write-Host "Using TMA-Linux runtime $linuxVersion (Export Linux)"
 
-  Write-Host 'Copying TMG server, web UI, tools and bundled engines...'
-  foreach ($dir in @('server', 'public', 'tool', 'TME', 'TSL')) {
+  Write-Host 'Fetching embedded Node.js runtimes (Windows app + Linux export)...'
+  $nodeLines = @(& (Join-Path $root 'scripts\fetch_node.ps1') | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+  if ($nodeLines.Count -lt 2) { throw 'fetch_node.ps1 did not return both Node.js runtimes' }
+  Copy-Item -Force -LiteralPath $nodeLines[0] -Destination (Join-Path $stage 'node.exe')
+  Copy-Item -Force -LiteralPath $nodeLines[1] -Destination (Join-Path $stage 'node-linux')
+  Write-Host 'Embedded Node.js runtimes ready'
+
+  Write-Host 'Copying pinned TMR native export templates...'
+  $runtimeSrc = Join-Path $root "runtimes\$runtimeVersion"
+  foreach ($asset in @('tmr-linux', 'tmr-windows.exe', 'tmr-windows-setup.exe', 'tmr-android-template.apk', 'tmr-manifest.json')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $runtimeSrc $asset))) {
+      throw "TMR runtime template missing from repo: runtimes\$runtimeVersion\$asset"
+    }
+  }
+  Copy-Item -Path (Join-Path $root 'runtimes') -Destination (Join-Path $stage 'runtimes') -Recurse -Force
+
+  Write-Host 'Copying TMG server, web UI, tools, docs and bundled engines...'
+  foreach ($dir in @('server', 'public', 'tool', 'docs', 'TME', 'TSL')) {
     Copy-Item -Path (Join-Path $root $dir) -Destination (Join-Path $stage $dir) -Recurse -Force
   }
   foreach ($stale in @('TME\.git', 'TME\website', 'TME\TSL', 'TME\node_modules', 'TSL\.git', 'TSL\website')) {
     Remove-Item -Recurse -Force -LiteralPath (Join-Path $stage $stale) -ErrorAction SilentlyContinue
   }
-  foreach ($file in @('APP_VERSION', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
+  foreach ($file in @('APP_VERSION', 'NODE_VERSION', 'RUNTIME_VERSION', 'api.json', 'tsl-api.json', 'LICENSE', 'README.md',
                       'run-tmg.ps1', 'run-tmg.bat', 'install.ps1', 'install.bat')) {
     Copy-Item -Force -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file)
   }
   Copy-Item -Force -LiteralPath (Join-Path $root 'public\favicon.svg') -Destination (Join-Path $stage 'favicon.svg')
 
-  & node (Join-Path $root 'scripts\inline_app_branding.cjs') $stage tmg
+  & (Join-Path $stage 'node.exe') (Join-Path $root 'scripts\inline_app_branding.cjs') $stage tmg
   if ($LASTEXITCODE -ne 0) { throw 'inline branding failed' }
+
+  & (Join-Path $root 'scripts\verify_bundle.ps1') -Bundle $stage
 
   New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
   $zip = Join-Path $distRoot "$name.zip"

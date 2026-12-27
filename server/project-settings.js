@@ -3,6 +3,7 @@
 const fs = require('fs');
 const files = require('./file-system');
 const { validateBuildConfig } = require('../TME/tme/src/build/build-config');
+const { validateNativeSettings } = require('./native/export');
 function read(project) {
   const filename = files.resolveSafe(project, '.tmeconfig');
   if (!fs.existsSync(filename)) return { config: { exclude: [] }, warning: '' };
@@ -12,26 +13,13 @@ function read(project) {
     return { config: { exclude: [] }, warning: 'The existing .tmeconfig is invalid. Saving replaces it with the paths below. ' + error.message };
   }
 }
-function save(project, exclude, studioName) {
+function save(project, exclude, nativeInput) {
   const previous = read(project).config;
   const config = { ...previous, exclude };
-  if (studioName !== undefined) {
-    const value = String(studioName ?? '').trim();
-    if (value === '.' || value === '..' || /[\\/\0\r\n]/.test(value)) {
-      const error = new Error('Studio Name must be a single folder name without path separators.');
-      error.statusCode = 400;
-      throw error;
-    }
-    if (value) {
-      const native = config.native && typeof config.native === 'object' && !Array.isArray(config.native) ? { ...config.native } : {};
-      native.studioName = value;
-      config.native = native;
-    } else if (config.native && typeof config.native === 'object' && !Array.isArray(config.native)) {
-      const native = { ...config.native };
-      delete native.studioName;
-      if (Object.keys(native).length > 0) config.native = native;
-      else delete config.native;
-    }
+  if (nativeInput !== undefined) {
+    const native = validateNativeSettings(project, nativeInput);
+    if (Object.keys(native).length > 0) config.native = native;
+    else delete config.native;
   }
   const validated = validateBuildConfig(config);
   files.writeFile(project, '.tmeconfig', JSON.stringify(validated, null, 2) + '\n');

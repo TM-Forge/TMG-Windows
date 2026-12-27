@@ -148,12 +148,14 @@ async function _loadImage(path) {
   });
 }
 
-async function _createTexture(device, img) {
+async function _createTexture(device, img, linear) {
   const width = img.width;
   const height = img.height;
+  const mipLevelCount = linear ? 1 + Math.floor(Math.log2(Math.max(width, height))) : 1;
 
   const texture = device.createTexture({
     size: [width, height, 1],
+    mipLevelCount,
     format: 'rgba8unorm',
     usage:
       GPUTextureUsage.TEXTURE_BINDING |
@@ -163,15 +165,26 @@ async function _createTexture(device, img) {
 
   // createImageBitmap + copyExternalImageToTexture: decodes and uploads via
   // the GPU/compositor path, avoiding a 2D canvas + getImageData CPU readback.
-  const bitmap = await createImageBitmap(img, { imageOrientation: 'none' });
-  try {
-    device.queue.copyExternalImageToTexture(
-      { source: bitmap },
-      { texture: texture },
-      [width, height]
-    );
-  } finally {
-    bitmap.close();
+  // For the font atlas, fill the mip chain with high-quality bitmap resizes
+  // so small UI text stays smooth rather than pixelated.
+  for (let level = 0; level < mipLevelCount; level++) {
+    const lw = Math.max(1, width >> level);
+    const lh = Math.max(1, height >> level);
+    const bitmap = await createImageBitmap(img, {
+      imageOrientation: 'none',
+      resizeWidth: lw,
+      resizeHeight: lh,
+      resizeQuality: 'high',
+    });
+    try {
+      device.queue.copyExternalImageToTexture(
+        { source: bitmap },
+        { texture: texture, mipLevel: level },
+        [lw, lh]
+      );
+    } finally {
+      bitmap.close();
+    }
   }
 
   return texture;
@@ -223,7 +236,7 @@ function _getOrCreateTexture(path) {
     .then((img) => {
       loadedWidth = img.width;
       loadedHeight = img.height;
-      return _createTexture(TEMF._device, img);
+      return _createTexture(TEMF._device, img, !!path && path.endsWith('_font/kanit.png'));
     })
     .then((texture) => {
       entry.status = 'loaded';
@@ -231,6 +244,7 @@ function _getOrCreateTexture(path) {
       entry.width = loadedWidth;
       entry.height = loadedHeight;
       entry.lastUsed = performance.now();
+      if (path === '_font/kanit.png') TEMF._fontTexture = texture;
       // No need to replay _pendingImageDraws here: the game loop calls the
       // game's draw() again every tick, so the next _draw() call will simply
       // find this texture 'loaded' and draw it in its correct call order.
@@ -405,6 +419,10 @@ function _createRenderer() {
       scale: f32,
       alpha: f32,
       padding: f32,
+      r: f32,
+      g: f32,
+      b: f32,
+      ca: f32,
     };
     @group(0) @binding(0) var<uniform> canvasSize: vec2f;
     @group(0) @binding(1) var<storage, read> imageData: array<ImageUniforms>;
@@ -414,6 +432,7 @@ function _createRenderer() {
       @builtin(position) position: vec4f,
       @location(0) uv: vec2f,
       @location(1) alpha: f32,
+      @location(2) color: vec4f,
     };
     @vertex
     fn vs(@builtin(vertex_index) vertIdx: u32, @builtin(instance_index) imgIdx: u32) -> VSOut {
@@ -450,12 +469,12 @@ function _createRenderer() {
         (pos.x / canvasSize.x) * 2.0 - 1.0,
         1.0 - (pos.y / canvasSize.y) * 2.0
       );
-      return VSOut(vec4f(clipPos, 0.0, 1.0), uv, base.alpha);
+      return VSOut(vec4f(clipPos, 0.0, 1.0), uv, base.alpha, vec4f(base.r, base.g, base.b, base.ca));
     }
     @fragment
     fn fs(input: VSOut) -> @location(0) vec4f {
       let texColor = textureSample(myTexture, mySampler, input.uv);
-      return vec4f(texColor.rgb, texColor.a * input.alpha);
+      return vec4f(texColor.rgb * input.color.rgb, texColor.a * input.alpha * input.color.a);
     }
   `;
 
@@ -492,10 +511,10 @@ function _createRenderer() {
 
   const imageMax = TEMF._imageMax;
   const imageUniformBuffer = device.createBuffer({
-    size: imageMax * 12 * 4, // 12 floats/item (48-byte stride incl. padding); storage buffer, no 64KB ceiling
+    size: imageMax * 16 * 4, // 16 floats/item (64-byte stride); storage buffer, no 64KB ceiling
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
-  TEMF._imageScratch = new Float32Array(imageMax * 12);
+  TEMF._imageScratch = new Float32Array(imageMax * 16);
 
   const imageBindGroupLayout = imagePipeline.getBindGroupLayout(0);
 
@@ -503,11 +522,18 @@ function _createRenderer() {
     magFilter: 'nearest',
     minFilter: 'nearest',
   });
+  const fontSampler = device.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    mipmapFilter: 'linear',
+  });
 
   TEMF._imagePipeline = imagePipeline;
   TEMF._imageBindGroupLayout = imageBindGroupLayout;
   TEMF._imageUniformBuffer = imageUniformBuffer;
   TEMF._imageSampler = sampler;
+  TEMF._fontSampler = fontSampler;
+  TEMF._fontTexture = null;
   TEMF._imageBindGroups = new Map();
 }
 
@@ -615,7 +641,135 @@ function _image(path, x, y, rotation, scale, alpha, cropX, cropY, cropEndX, crop
     alpha: optAlpha,
     rotation: optRotation,
     scale: optScale,
+    color: [1, 1, 1, 1],
   });
+}
+
+
+let _fontWarned = false;
+
+async function _loadFont() {
+  if (TEMF._font) return TEMF._font;
+  try {
+    const mod = await import('./_font/kanit.js');
+    if (!mod || !mod.TEMF_FONT) throw new Error('invalid font table');
+    TEMF._font = mod.TEMF_FONT;
+    _loadImage('_font/kanit.png').then((img) => {
+      TEMF._imageElements.set('_font/kanit.png', img);
+      _getOrCreateTexture('_font/kanit.png');
+    }).catch((err) => console.warn('TEMF font atlas unavailable:', err.message));
+    return TEMF._font;
+  } catch (err) {
+    console.warn('TEMF font data unavailable; run tools/bake_font.py:', err.message);
+    return null;
+  }
+}
+
+function _fontGroups(text) {
+  const chars = Array.from(text);
+  const out = [];
+  let i = 0;
+  while (i < chars.length) {
+    let found = null;
+    for (let len = Math.min(3, chars.length - i); len >= 1; len--) {
+      const key = chars.slice(i, i + len).join('');
+      if (TEMF._font.groups[key]) {
+        found = { key, len };
+        break;
+      }
+    }
+    if (found) {
+      out.push(found);
+      i += found.len;
+    } else {
+      out.push({ key: chars[i], len: 1 });
+      if (!_fontWarned) {
+        _fontWarned = true;
+        console.warn('TEMF font has no glyph for character:', chars[i]);
+      }
+      i++;
+    }
+  }
+  return out;
+}
+
+function _measureLine(line, scale) {
+  const f = TEMF._font;
+  let width = 0;
+  for (const { key, len } of _fontGroups(line)) {
+    const run = f.groups[key];
+    if (run) {
+      for (const entry of run) width += entry[1] * scale;
+    } else {
+      width += f.size * 0.6 * scale;
+      void len;
+    }
+  }
+  return width;
+}
+
+function _text(str, x, y, size, color) {
+  const f = TEMF._font;
+  if (!f) return;
+  const value = String(str == null ? '' : str);
+  const fontSize = (typeof size === 'number' && size > 0) ? size : 16;
+  const scale = fontSize / f.size;
+  const rgba = _parseColor(color || '#ffffff');
+  const lines = value.split('\n');
+  let baselineY = y + f.baseline * scale;
+  const atlasW = f.atlasWidth, atlasH = f.atlasHeight;
+  for (const line of lines) {
+    let penX = x;
+    for (const { key, len } of _fontGroups(line)) {
+      let run = f.groups[key];
+      if (!run) {
+        const ch = Array.from(line).slice(0, len).join('');
+        run = f.groups[ch] || [];
+      }
+      for (const [gid, adv, xoff, yoff] of run) {
+        const glyph = f.glyphs[String(gid)];
+        if (glyph) {
+          const [gx, gy, gw, gh, left, top] = glyph;
+          if (gw > 0 && gh > 0 && TEMF._drawList.length < TEMF._rectMax) {
+            TEMF._drawList.push({
+              type: 'image',
+              path: '_font/kanit.png',
+              x: penX + (xoff + left) * scale,
+              y: baselineY - (yoff + top) * scale,
+              width: gw * scale,
+              height: gh * scale,
+              u0: gx / atlasW,
+              v0: gy / atlasH,
+              u1: (gx + gw) / atlasW,
+              v1: (gy + gh) / atlasH,
+              alpha: 1,
+              rotation: 0,
+              scale: 1,
+              color: [rgba[0], rgba[1], rgba[2], rgba[3]],
+            });
+          }
+        }
+        penX += adv * scale;
+      }
+    }
+    baselineY += f.lineHeight * scale;
+  }
+}
+
+function text(str, x, y, size, color) {
+  _text(str, x, y, size, color);
+}
+
+function textWidth(str, size) {
+  const f = TEMF._font;
+  if (!f) return 0;
+  const fontSize = (typeof size === 'number' && size > 0) ? size : 16;
+  const scale = fontSize / f.size;
+  let maxWidth = 0;
+  for (const line of String(str == null ? '' : str).split('\n')) {
+    maxWidth = Math.max(maxWidth, _measureLine(line, scale));
+  }
+  return maxWidth;
 }
 
 function _getOrCreateImageBindGroup(texture) {
@@ -638,7 +792,7 @@ function _getOrCreateImageBindGroup(texture) {
       },
       {
         binding: 2,
-        resource: TEMF._imageSampler,
+        resource: texture === TEMF._fontTexture ? TEMF._fontSampler : TEMF._imageSampler,
       },
       {
         binding: 3,
@@ -700,18 +854,23 @@ function _drawImageBatch(texture, items, rp) {
   const uniformData = TEMF._imageScratch; // reused every call/frame, no per-draw allocation
   for (let i = 0; i < count; i++) {
     const item = items[i];
-    uniformData[i * 12 + 0] = item.x;
-    uniformData[i * 12 + 1] = item.y;
-    uniformData[i * 12 + 2] = item.width;
-    uniformData[i * 12 + 3] = item.height;
-    uniformData[i * 12 + 4] = item.u0 || 0;
-    uniformData[i * 12 + 5] = item.v0 || 0;
-    uniformData[i * 12 + 6] = item.u1 || 1;
-    uniformData[i * 12 + 7] = item.v1 || 1;
-    uniformData[i * 12 + 8] = item.rotation || 0;
-    uniformData[i * 12 + 9] = item.scale || 1;
-    uniformData[i * 12 + 10] = item.alpha || 1;
-    uniformData[i * 12 + 11] = 0; // padding to match WGSL struct's 48-byte stride
+    const c = item.color || [1, 1, 1, 1];
+    uniformData[i * 16 + 0] = item.x;
+    uniformData[i * 16 + 1] = item.y;
+    uniformData[i * 16 + 2] = item.width;
+    uniformData[i * 16 + 3] = item.height;
+    uniformData[i * 16 + 4] = item.u0 || 0;
+    uniformData[i * 16 + 5] = item.v0 || 0;
+    uniformData[i * 16 + 6] = item.u1 || 1;
+    uniformData[i * 16 + 7] = item.v1 || 1;
+    uniformData[i * 16 + 8] = item.rotation || 0;
+    uniformData[i * 16 + 9] = item.scale || 1;
+    uniformData[i * 16 + 10] = item.alpha || 1;
+    uniformData[i * 16 + 11] = 0;
+    uniformData[i * 16 + 12] = c[0];
+    uniformData[i * 16 + 13] = c[1];
+    uniformData[i * 16 + 14] = c[2];
+    uniformData[i * 16 + 15] = c[3];
   }
 
   device.queue.writeBuffer(
@@ -719,7 +878,7 @@ function _drawImageBatch(texture, items, rp) {
     0,
     uniformData.buffer,
     0,
-    count * 48
+    count * 64
   );
 
   const canvasSizeData = new Float32Array([TEMF._canvas.width, TEMF._canvas.height]);
@@ -820,58 +979,146 @@ function _draw() {
   TEMF._drawList.length = 0;
 }
 
-// ============================================================
-// Input: keyboard
-// ============================================================
+function _releaseAllInput() {
+  TEMF._keyPressed.clear();
+  for (const [, state] of TEMF._mouseButtons) {
+    state.down = false;
+  }
+  for (const slot of TEMF._touchSlots) {
+    _touchWipeSlot(slot);
+  }
+  TEMF._touchPointerToSlot.clear();
+}
+
+function _unlockAudio() {
+  try {
+    if (!TEMF._audioContext) _initAudio();
+    if (TEMF._audioContext && TEMF._audioContext.state === 'suspended') {
+      const resume = TEMF._audioContext.resume();
+      if (resume && typeof resume.catch === 'function') resume.catch(() => {});
+    }
+  } catch (e) {}
+}
+
+const _KEY_ALIASES = {
+  'SPACE': ' ', 'ENTER': 'enter', 'ESC': 'escape', 'CTRL': 'control',
+  'SHIFT': 'shift', 'ALT': 'alt', 'META': 'meta', 'FN': 'fn',
+  'CAPSLOCK': 'capslock', 'NUMLOCK': 'numlock', 'SCROLLLOCK': 'scrolllock',
+  'TAB': 'tab', 'UP': 'arrowup', 'DOWN': 'arrowdown', 'LEFT': 'arrowleft',
+  'RIGHT': 'arrowright', 'HOME': 'home', 'END': 'end', 'PAGEUP': 'pageup',
+  'PAGEDOWN': 'pagedown', 'BACKSPACE': 'backspace', 'DELETE': 'delete',
+  'INSERT': 'insert', 'CLEAR': 'clear', 'PAUSE': 'pause',
+  'PRINTSCREEN': 'printscreen',
+  'NUMPAD0': 'numpad0', 'NUMPAD1': 'numpad1', 'NUMPAD2': 'numpad2',
+  'NUMPAD3': 'numpad3', 'NUMPAD4': 'numpad4', 'NUMPAD5': 'numpad5',
+  'NUMPAD6': 'numpad6', 'NUMPAD7': 'numpad7', 'NUMPAD8': 'numpad8',
+  'NUMPAD9': 'numpad9', 'NUMPADADD': 'numpadadd',
+  'NUMPADSUB': 'numpadsubtract', 'NUMPADMUL': 'numpadmultiply',
+  'NUMPADDIV': 'numpaddivide', 'NUMPADDEC': 'numpaddecimal',
+  'NUMPADENTER': 'numpadenter', 'NUMPADEQUAL': 'numpadequal',
+  'NUMPADCOMMA': 'numpadcomma', 'NUMPADPARENLEFT': 'numpadparenleft',
+  'NUMPADPARENRIGHT': 'numpadparenright'
+};
+
+function _keyEventNames(e) {
+  const names = [];
+  if (typeof e.key === 'string') {
+    const key = e.key === ' ' ? ' ' : e.key.toLowerCase();
+    names.push(key);
+    if (e.key.length === 1 && e.key.charCodeAt(0) > 127 && e.code) {
+      if (/^Key[A-Z]$/.test(e.code)) names.push(e.code.slice(3).toLowerCase());
+      else if (/^Digit[0-9]$/.test(e.code)) names.push(e.code.slice(5));
+    }
+  }
+  if (typeof e.code === 'string') {
+    names.push(e.code.toLowerCase());
+    if (/^Key[A-Z]$/.test(e.code)) names.push(e.code.slice(3).toLowerCase());
+    if (/^Digit[0-9]$/.test(e.code)) names.push(e.code.slice(5));
+  }
+  return names;
+}
 
 function _initKeyboard() {
   if (typeof window === 'undefined') return;
 
-  window.addEventListener('keydown', (e) => {
-    TEMF._keyPressed.add(e.key.toLowerCase());
-  });
+  const canvas = TEMF._canvas || document.getElementById('game');
+  if (!canvas) return;
 
-  window.addEventListener('keyup', (e) => {
-    TEMF._keyPressed.delete(e.key.toLowerCase());
+  canvas.tabIndex = 0;
+  for (const type of ['keydown', 'keypress', 'keyup']) {
+    canvas.addEventListener(type, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      _unlockAudio();
+      const names = _keyEventNames(e);
+      if (type === 'keyup') {
+        for (const name of names) TEMF._keyPressed.delete(name);
+      } else {
+        for (const name of names) TEMF._keyPressed.add(name);
+      }
+    }, { passive: false });
+  }
+  canvas.addEventListener('blur', _releaseAllInput);
+  canvas.addEventListener('pointerdown', () => {
+    if (typeof canvas.focus === 'function') canvas.focus();
   });
+  if (typeof canvas.focus === 'function') canvas.focus();
 }
 
 function key(key) {
   if (typeof key === 'number') {
-    if (key >= 0 && key <= 9) key = 'Digit' + key;
-    else key = String(key);
-  } else if (typeof key === 'string') {
-    key = key.trim().toUpperCase();
-    if (key.length === 1 && /[A-Z0-9]/.test(key)) {
-      key = key.toLowerCase();
-    } else {
-      const map = {
-        'SPACE': ' ', 'ENTER': 'Enter', 'ESC': 'Escape',
-        'CTRL': 'Control', 'SHIFT': 'Shift', 'ALT': 'Alt', 'META': 'Meta',
-        'FN': 'Fn', 'CAPSLOCK': 'CapsLock', 'NUMLOCK': 'NumLock', 'SCROLLLOCK': 'ScrollLock',
-        'TAB': 'Tab',
-        'UP': 'ArrowUp', 'DOWN': 'ArrowDown', 'LEFT': 'ArrowLeft', 'RIGHT': 'ArrowRight',
-        'HOME': 'Home', 'END': 'End', 'PAGEUP': 'PageUp', 'PAGEDOWN': 'PageDown',
-        'BACKSPACE': 'Backspace', 'DELETE': 'Delete', 'INSERT': 'Insert', 'CLEAR': 'Clear',
-        'PAUSE': 'Pause', 'PRINTSCREEN': 'PrintScreen',
-        'NUMPAD0': 'Numpad0', 'NUMPAD1': 'Numpad1', 'NUMPAD2': 'Numpad2', 'NUMPAD3': 'Numpad3',
-        'NUMPAD4': 'Numpad4', 'NUMPAD5': 'Numpad5', 'NUMPAD6': 'Numpad6', 'NUMPAD7': 'Numpad7',
-        'NUMPAD8': 'Numpad8', 'NUMPAD9': 'Numpad9',
-        'NUMPADADD': 'NumpadAdd', 'NUMPADSUB': 'NumpadSubtract', 'NUMPADMUL': 'NumpadMultiply',
-        'NUMPADDIV': 'NumpadDivide', 'NUMPADDEC': 'NumpadDecimal', 'NUMPADENTER': 'NumpadEnter',
-        'NUMPADEQUAL': 'NumpadEqual', 'NUMPADCOMMA': 'NumpadComma',
-        'NUMPADPARENLEFT': 'NumpadParenLeft', 'NUMPADPARENRIGHT': 'NumpadParenRight',
-      };
-      key = map[key] || key;
+    if (key >= 0 && key <= 9) {
+      return TEMF._keyPressed.has('digit' + key) || TEMF._keyPressed.has(String(key));
     }
+    return TEMF._keyPressed.has(String(key).toLowerCase());
   }
-  return TEMF._keyPressed.has(key);
+  if (typeof key !== 'string') return false;
+  if (key === ' ' || key === '') return TEMF._keyPressed.has(' ');
+  const upper = key.trim().toUpperCase();
+  let target;
+  if (key.length === 1 && /[A-Za-z0-9]/.test(key)) {
+    target = key.toLowerCase();
+  } else if (_KEY_ALIASES[upper]) {
+    target = _KEY_ALIASES[upper];
+  } else {
+    target = key.trim().toLowerCase();
+  }
+  return TEMF._keyPressed.has(target);
+}
+
+// ============================================================
+// Input: position hit-test and collision helpers
+// Pure geometry returning boolean; no allocations.
+// ============================================================
+function hitbox(x, y, boxX, boxY, boxWidth, boxHeight) {
+  if (typeof x !== 'number' || typeof y !== 'number' ||
+      typeof boxX !== 'number' || typeof boxY !== 'number' ||
+      typeof boxWidth !== 'number' || typeof boxHeight !== 'number') return false;
+  if (!Number.isFinite(x) || !Number.isFinite(y) ||
+      !Number.isFinite(boxX) || !Number.isFinite(boxY) ||
+      !Number.isFinite(boxWidth) || !Number.isFinite(boxHeight)) return false;
+  if (boxWidth <= 0 || boxHeight <= 0) return false;
+  // Half-open [x, x+width) x [y, y+height) so touching edges do not double-hit.
+  return x >= boxX && x < boxX + boxWidth && y >= boxY && y < boxY + boxHeight;
+}
+
+function checkhit(ax, ay, aw, ah, bx, by, bw, bh) {
+  if (typeof ax !== 'number' || typeof ay !== 'number' ||
+      typeof aw !== 'number' || typeof ah !== 'number' ||
+      typeof bx !== 'number' || typeof by !== 'number' ||
+      typeof bw !== 'number' || typeof bh !== 'number') return false;
+  if (!Number.isFinite(ax) || !Number.isFinite(ay) ||
+      !Number.isFinite(aw) || !Number.isFinite(ah) ||
+      !Number.isFinite(bx) || !Number.isFinite(by) ||
+      !Number.isFinite(bw) || !Number.isFinite(bh)) return false;
+  if (aw <= 0 || ah <= 0 || bw <= 0 || bh <= 0) return false;
+  // Touch-only edges (ax + aw === bx) are intentionally not a collision.
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
 
 // ============================================================
 // Input: mouse
 // ============================================================
-
 function _initMouse() {
   if (typeof window === 'undefined') return;
 
@@ -880,6 +1127,8 @@ function _initMouse() {
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') {
+      _unlockAudio();
+      if (typeof canvas.focus === 'function') canvas.focus();
       TEMF._mouseX = e.offsetX * (canvas.width / canvas.clientWidth);
       TEMF._mouseY = e.offsetY * (canvas.height / canvas.clientHeight);
       const btn = e.button.toString();
@@ -927,6 +1176,9 @@ function _initMouse() {
   canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
   });
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); }, { passive: false });
+  canvas.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+  canvas.addEventListener('dragstart', (e) => { e.preventDefault(); });
 }
 
 function _getMouseState(btn) {
@@ -971,6 +1223,8 @@ function _initTouch() {
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'touch') return;
+    _unlockAudio();
+    if (typeof canvas.focus === 'function') canvas.focus();
     const slotIdx = _touchAllocateSlot(e.pointerId);
     if (slotIdx === -1) return; // over the cap — this finger is ignored entirely
     const slot = TEMF._touchSlots[slotIdx];
@@ -1147,6 +1401,8 @@ function _playSfx(path, loop) {
     });
   }
 
+  // Acquire one cache reference for this playback; released when it ends/stops.
+  TEMF._audioUsage.set(path, (TEMF._audioUsage.get(path) || 0) + 1);
   return _playSfxInstance(audioBuffer, path, loop);
 }
 
@@ -1160,18 +1416,24 @@ function _playSfxInstance(buffer, path, loop) {
     source.start(0);
   } catch (e) {
     console.error('SFX playback failed:', e.message);
+    _releaseAudioIfUnused(path);
     return null;
   }
 
-  const node = { source, type: 'sfx', path };
+  const node = { source, type: 'sfx', path, released: false };
+  node.release = () => {
+    if (node.released) return;
+    node.released = true;
+    const idx = TEMF._sfxNodes.indexOf(node);
+    if (idx !== -1) TEMF._sfxNodes.splice(idx, 1);
+    _releaseAudioIfUnused(path);
+  };
   TEMF._sfxNodes.push(node);
 
   if (!loop) {
     source.onended = () => {
-      const idx = TEMF._sfxNodes.indexOf(node);
-      if (idx !== -1) {
-        TEMF._sfxNodes.splice(idx, 1);
-      }
+      try { source.disconnect(); } catch (e) {}
+      node.release();
     };
   }
 
@@ -1183,11 +1445,15 @@ function _stopSfxNode(node) {
     if (node && node.source) {
       node.source.onended = null;
       node.source.stop();
+      node.source.disconnect();
     }
   } catch (e) {}
-  const idx = TEMF._sfxNodes.indexOf(node);
-  if (idx !== -1) {
-    TEMF._sfxNodes.splice(idx, 1);
+  if (node && typeof node.release === 'function') {
+    node.release();
+  } else {
+    const idx = TEMF._sfxNodes.indexOf(node);
+    if (idx !== -1) TEMF._sfxNodes.splice(idx, 1);
+    if (node && node.path) _releaseAudioIfUnused(node.path);
   }
 }
 
@@ -1206,6 +1472,7 @@ function _stopSfxByPath(path) {
 }
 
 function _releaseAudioIfUnused(path) {
+  if (!path) return;
   let usage = TEMF._audioUsage.get(path) || 0;
   usage--;
   if (usage <= 0) {
@@ -1216,17 +1483,26 @@ function _releaseAudioIfUnused(path) {
   }
 }
 
-function _playBgm(path, loop) {
-  if (!TEMF._audioContext) return;
-  _resumeAudioContext();
-
+function _releaseBgm() {
   if (TEMF._bgmSource) {
     try {
       TEMF._bgmSource.onended = null;
       TEMF._bgmSource.stop();
+      TEMF._bgmSource.disconnect();
     } catch (e) {}
     TEMF._bgmSource = null;
   }
+  if (TEMF._bgmPath) {
+    const path = TEMF._bgmPath;
+    TEMF._bgmPath = null;
+    _releaseAudioIfUnused(path);
+  }
+}
+
+function _playBgm(path, loop) {
+  if (!TEMF._audioContext) return;
+  _resumeAudioContext();
+  _releaseBgm();
 
   const audioBuffer = TEMF._audioCache.get(path);
   if (!audioBuffer) {
@@ -1237,6 +1513,7 @@ function _playBgm(path, loop) {
     });
   }
 
+  TEMF._audioUsage.set(path, (TEMF._audioUsage.get(path) || 0) + 1);
   _playBgmInstance(audioBuffer, loop !== false, path);
 }
 
@@ -1249,22 +1526,15 @@ function _playBgmInstance(buffer, loop, path) {
     source.connect(TEMF._bgmGain);
     source.start(0);
     TEMF._bgmSource = source;
-    if (path) {
-      TEMF._audioUsage.set(path, (TEMF._audioUsage.get(path) || 0) + 1);
-    }
+    TEMF._bgmPath = path || null;
   } catch (e) {
     console.error('BGM playback failed:', e.message);
+    if (path) _releaseAudioIfUnused(path);
   }
 }
 
 function _stopBgm() {
-  if (TEMF._bgmSource) {
-    try {
-      TEMF._bgmSource.onended = null;
-      TEMF._bgmSource.stop();
-    } catch (e) {}
-    TEMF._bgmSource = null;
-  }
+  _releaseBgm();
 }
 
 function _pauseBgm() {
@@ -1314,11 +1584,13 @@ function _cleanupSfxNodes() {
     const node = TEMF._sfxNodes[i];
     if (!node || !node.source) {
       TEMF._sfxNodes.splice(i, 1);
+      if (node && typeof node.release === 'function') node.release();
+      else if (node && node.path) _releaseAudioIfUnused(node.path);
     }
   }
 }
 
-const _AUDIO_EXTS = ['mp3', 'wav', 'ogg', 'weba', 'm4a', 'aac', 'flac', 'wma'];
+const _AUDIO_EXTS = ['wav'];
 
 function _isAudio(path) {
   const ext = path.split('.').pop().toLowerCase();
@@ -1355,6 +1627,7 @@ function preload(resources) {
       paths.map(async (path) => {
         try {
           if (_isAudio(path)) {
+            if (TEMF._audioCache.has(path)) return;
             if (!TEMF._audioContext) _initAudio();
             const buffer = await _loadAudioBuffer(path);
 
@@ -1363,10 +1636,11 @@ function preload(resources) {
               console.error('Preload failed (audio):', path);
             }
           } else {
+            if (TEMF._textureCache.has(path)) return;
             const img = await _loadImage(path);
 
             if (img && TEMF._device) {
-              const texture = await _createTexture(TEMF._device, img);
+              const texture = await _createTexture(TEMF._device, img, !!path && path.endsWith('_font/kanit.png'));
 
               if (texture) {
                 TEMF._textureCache.set(path, {
@@ -1500,40 +1774,33 @@ function gameLoop() {
   requestAnimationFrame(gameLoop);
 }
 
+function _onFocusLost() {
+  TEMF._tabSwitched = true;
+  TEMF._bgmWasPlaying = !!TEMF._bgmSource && TEMF._audioContext && TEMF._audioContext.state === 'running';
+  _setMuted(true);
+  _releaseAllInput();
+}
+
+function _onFocusGain() {
+  _setMuted(false);
+  _releaseAllInput();
+  if (TEMF._bgmWasPlaying) {
+    const isPlayingNow = !!TEMF._bgmSource && TEMF._audioContext && TEMF._audioContext.state === 'running';
+    if (!isPlayingNow) location.reload();
+  }
+}
+
 function _initVisibility() {
-  if (typeof document === 'undefined') return;
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      // จำไว้ว่าเคยสลับออกจาก tab แล้ว (ค่าจะเป็น true ค้างตลอด ไม่รีเซ็ตกลับ)
-      TEMF._tabSwitched = true;
-
-      // จำสถานะไว้ตอนออกจาก tab ว่าตอนนั้นเพลงกำลังเล่นอยู่หรือเปล่า
-      TEMF._bgmWasPlaying = !!TEMF._bgmSource && TEMF._audioContext && TEMF._audioContext.state === 'running';
-    }
-
-    _setMuted(document.hidden);
-
-    if (!document.hidden) {
-      // เคลียร์ input ค้าง เพราะ keyup/pointerup อาจไม่ยิงมาถึงตอนอยู่นอก tab
-      TEMF._keyPressed.clear();
-      for (const [, state] of TEMF._mouseButtons) {
-        state.down = false;
-      }
-      for (const slot of TEMF._touchSlots) {
-        _touchWipeSlot(slot);
-      }
-      TEMF._touchPointerToSlot.clear();
-
-      // ถ้าตอนออกไปเพลงกำลังเล่นอยู่ แต่กลับมาแล้วไม่เล่นแล้ว ให้ reload หน้าเว็บ
-      if (TEMF._bgmWasPlaying) {
-        const isPlayingNow = !!TEMF._bgmSource && TEMF._audioContext && TEMF._audioContext.state === 'running';
-        if (!isPlayingNow) {
-          location.reload();
-        }
-      }
-    }
-  });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) _onFocusLost();
+      else _onFocusGain();
+    });
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('blur', _onFocusLost);
+    window.addEventListener('focus', _onFocusGain);
+  }
 }
 
 function _bootstrap() {
@@ -1545,7 +1812,8 @@ function _bootstrap() {
   TEMF._lastTime = 0;
   TEMF._started = true;
 
-  initWebGPU().then(() => {
+  initWebGPU().then(async () => {
+    await _loadFont();
     window.addEventListener('orientationchange', resizeCanvas);
     window.addEventListener('resize', resizeCanvas);
     _initKeyboard();
@@ -1648,20 +1916,19 @@ function unload(path) {
     }
 
     TEMF._textureCache.delete(path);
+    TEMF._pendingImageDraws = TEMF._pendingImageDraws.filter(d => d.path !== path);
     return;
   }
 
   if (TEMF._bgmPath === path) {
-    if (TEMF._bgmSource) {
-      _stopBgm();
-    }
-
+    _releaseBgm();
     TEMF._audioCache.delete(path);
-    TEMF._bgmPath = null;
+    TEMF._audioUsage.delete(path);
     return;
   }
 
-  if (TEMF._audioCache.has(path)) {
+  if (TEMF._audioCache.has(path) || TEMF._audioUsage.has(path)) {
+    _stopSfxByPath(path);
     TEMF._audioCache.delete(path);
     TEMF._audioUsage.delete(path);
     return;
@@ -1689,7 +1956,11 @@ if (typeof window !== 'undefined') {
   window.unload = unload;
   window.rect = _rect;
   window.image = _image;
+  window.text = text;
+  window.textWidth = textWidth;
   window.key = key;
+  window.hitbox = hitbox;
+  window.checkhit = checkhit;
   window.mouse = mouse;
   window.touch = touch;
   window.audio = audio;

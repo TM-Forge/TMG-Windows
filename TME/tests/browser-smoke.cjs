@@ -54,7 +54,24 @@ test('native compacted JavaScript renders WebGL/WebGPU and handles image, audio,
           audio.play('tone.wav', 'bgm', true);
         }
         reportState({ frames, x, playing, key: key('space'), mouse: mouse.down(0),
-          touch: touch.down(0), source: setGame.toString() });
+          touch: touch.down(0), source: setGame.toString(),
+          hitbox: [
+            hitbox(5, 5, 0, 0, 10, 10),
+            hitbox(10, 5, 0, 0, 10, 10),
+            hitbox(5, 10, 0, 0, 10, 10),
+            hitbox(5, 5, 0, 0, 0, 10),
+            hitbox('5', 5, 0, 0, 10, 10),
+            hitbox(NaN, 5, 0, 0, 10, 10)
+          ],
+          collision: [
+            checkhit(0, 0, 10, 10, 9, 9, 10, 10),
+            checkhit(0, 0,10, 10, 10, 0, 10, 10),
+            checkhit(0, 0, 10, 10, 0, 10, 10, 10),
+            checkhit(0, 0, 0, 10, 0, 0, 10, 10),
+            checkhit(0, 0, 10, 10, '1', 0, 10, 10),
+            checkhit(0, 0, 10, 10, -1, -1, 10, 10)
+          ],
+          hitFn: typeof window.hitbox, collisionFn: typeof window.checkhit });
       },
       draw() { image('img.png', 0, 0); rect(x, 60, 24, 24, '#0000ff'); }
     });
@@ -106,6 +123,10 @@ test('native compacted JavaScript renders WebGL/WebGPU and handles image, audio,
         await page.waitFor('globalThis.testState?.frames >= 10 && globalThis.testAudio');
         assert.equal(await page.evaluate("testBackend === 'webgpu'"), backend === 'webgpu');
         assert.match(await page.evaluate('testState.source'), /TEMF\._game/);
+        assert.deepEqual(await page.evaluate('testState.hitbox'), [true, false, false, false, false, false], backend + ': hitbox half-open/invalid results');
+        assert.deepEqual(await page.evaluate('testState.collision'), [true, false, false, false, false, true], backend + ': checkhit AABB results');
+        assert.equal(await page.evaluate('testState.hitFn'), 'function');
+        assert.equal(await page.evaluate('testState.collisionFn'), 'function');
         await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
         await page.waitFor('testState.key && testState.x > 1');
         await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });

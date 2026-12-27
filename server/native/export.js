@@ -1,0 +1,365 @@
+// Owner: Time And Time Studio
+// Native single-file export for TSL projects (Linux Wayland / Windows / Android).
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const tslb = require('./tslb');
+const tmpk = require('./tmpk');
+const pe = require('./pe');
+const { iconPngAtSize } = require('./icon');
+const { DEFAULT_STUDIO_NAME, validateStudioName, shellQuote, powershellQuote } = require('./studio');
+const { sanitizeName } = require('../game-export');
+
+const FOOTER_MAGIC = Buffer.from([0x54, 0x4d, 0x52, 0x50, 0x4b, 0x31, 0x00, 0x00]); // "TMRPK1\0\0"
+const FOOTER_SIZE = 24;
+
+function getRoot(options = {}) {
+  return options.root ? path.resolve(options.root) : path.resolve(__dirname, '..', '..');
+}
+
+function readRuntimeVersion(root) {
+  const file = path.join(root, 'RUNTIME_VERSION');
+  if (!fs.existsSync(file)) return null;
+  const value = fs.readFileSync(file, 'utf8').trim();
+  return value || null;
+}
+
+function resolveRuntimeDir(root, options = {}) {
+  if (options.runtimeDir) return path.resolve(options.runtimeDir);
+  if (process.env.TMR_RUNTIME_DIR) return path.resolve(process.env.TMR_RUNTIME_DIR);
+  const version = readRuntimeVersion(root) || '0.1.0';
+  return path.join(root, 'runtimes', version);
+}
+
+function loadNativeConfig(projectDir, options = {}) {
+  const project = path.resolve(projectDir);
+  let cfg = {};
+  const cfgPath = path.join(project, '.tmeconfig');
+  if (fs.existsSync(cfgPath)) {
+    try { cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); }
+    catch (err) { throw new Error('Invalid .tmeconfig JSON: ' + err.message); }
+  }
+  const native = (cfg && typeof cfg.native === 'object' && cfg.native) ? cfg.native : {};
+  const errors = [];
+  const checkString = (key, fallback) => {
+    if (native[key] === undefined || native[key] === null) return fallback;
+    if (typeof native[key] !== 'string') { errors.push(`native.${key} must be a string`); return fallback; }
+    return native[key].trim();
+  };
+  const title = checkString('title', path.basename(project)) || path.basename(project);
+  const studioNameRaw = checkString('studioName', '');
+  let studioName = DEFAULT_STUDIO_NAME;
+  if (studioNameRaw) {
+    const studioCheck = validateStudioName(studioNameRaw);
+    if (!studioCheck.ok) errors.push(studioCheck.error);
+    else studioName = studioCheck.name;
+  }
+  const appIdRaw = checkString('appId', '');
+  const versionName = checkString('versionName', '1.0.0') || '1.0.0';
+  const orientation = checkString('orientation', 'landscape') || 'landscape';
+  if (!['landscape', 'portrait'].includes(orientation)) errors.push('native.orientation must be "landscape" or "portrait"');
+  let versionCode = 1;
+  if (native.versionCode !== undefined && native.versionCode !== null) {
+    if (!Number.isInteger(native.versionCode) || native.versionCode < 1) errors.push('native.versionCode must be a positive integer');
+    else versionCode = native.versionCode;
+  }
+  let width = 1280, height = 720;
+  if (native.width !== undefined && native.width !== null) {
+    if (!Number.isInteger(native.width) || native.width < 1 || native.width > 16384) errors.push('native.width must be an integer between 1 and 16384');
+    else width = native.width;
+  }
+  if (native.height !== undefined && native.height !== null) {
+    if (!Number.isInteger(native.height) || native.height < 1 || native.height > 16384) errors.push('native.height must be an integer between 1 and 16384');
+    else height = native.height;
+  }
+  const explicitIcon = native.icon !== undefined && native.icon !== null;
+  let icon = checkString('icon', '');
+  if (!icon && !explicitIcon) {
+    const rootIcon = path.join(project, 'icon.png');
+    if (fs.existsSync(rootIcon) && fs.statSync(rootIcon).isFile()) icon = 'icon.png';
+  }
+  if (icon) {
+    if (!icon.toLowerCase().endsWith('.png')) errors.push('native.icon must reference a .png file');
+    else {
+      const iconPath = path.resolve(project, icon);
+      if (!iconPath.startsWith(project + path.sep) || !fs.existsSync(iconPath) || !fs.statSync(iconPath).isFile()) {
+        errors.push(`native.icon not found in project: ${icon}`);
+      } else {
+        const head = Buffer.alloc(8);
+        const fd = fs.openSync(iconPath, 'r');
+        try { fs.readSync(fd, head, 0, 8, 0); } finally { fs.closeSync(fd); }
+        if (!head.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+          errors.push(`native.icon must be a valid PNG file: ${icon}`);
+        }
+      }
+    }
+  }
+  const slug = sanitizeName(title || path.basename(project)).toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'game';
+  let appId = appIdRaw || `com.tmgstudio.${slug.replace(/[^a-z0-9_]/g, '_').replace(/^([0-9])/, '_$1')}`;
+  if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(appId)) {
+    if (appIdRaw) errors.push('native.appId must be a valid reverse-domain package name (for example com.example.mygame)');
+    else appId = 'com.tmgstudio.game';
+  }
+  if (errors.length) throw new Error('Invalid native config:\n' + errors.map(e => '  - ' + e).join('\n'));
+  return { title, studioName, appId, versionName, versionCode, icon: icon || null, width, height, orientation };
+}
+
+function validateNativeSettings(projectDir, input) {
+  const project = path.resolve(projectDir);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Native settings must be an object.');
+  }
+  const out = {};
+  const errors = [];
+  const checkString = (key) => {
+    if (input[key] === undefined || input[key] === null) return '';
+    if (typeof input[key] !== 'string') { errors.push(`native.${key} must be a string`); return ''; }
+    return input[key].trim();
+  };
+  const title = checkString('title');
+  if (title) out.title = title;
+  const studioName = checkString('studioName');
+  if (studioName) {
+    const studioCheck = validateStudioName(studioName);
+    if (!studioCheck.ok) errors.push(studioCheck.error);
+    else out.studioName = studioCheck.name;
+  }
+  const appId = checkString('appId');
+  if (appId) {
+    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(appId)) {
+      errors.push('native.appId must be a valid reverse-domain package name (for example com.example.mygame)');
+    } else out.appId = appId;
+  }
+  const versionName = checkString('versionName');
+  if (versionName) out.versionName = versionName;
+  const orientation = checkString('orientation');
+  if (orientation) {
+    if (!['landscape', 'portrait'].includes(orientation)) errors.push('native.orientation must be "landscape" or "portrait"');
+    else out.orientation = orientation;
+  }
+  for (const key of ['versionCode', 'width', 'height']) {
+    if (input[key] === undefined || input[key] === null || input[key] === '') continue;
+    const value = typeof input[key] === 'number' ? input[key] : Number(String(input[key]).trim());
+    if (!Number.isInteger(value) || value < 1 || (key !== 'versionCode' && value > 16384)) {
+      if (key === 'versionCode') errors.push('native.versionCode must be a positive integer');
+      else errors.push(`native.${key} must be an integer between 1 and 16384`);
+    } else out[key] = value;
+  }
+  if (input.icon !== undefined && input.icon !== null) {
+    const icon = checkString('icon');
+    if (icon === '') {
+      out.icon = ''; // explicit disable of automatic root icon.png
+    } else if (!icon.toLowerCase().endsWith('.png')) {
+      errors.push('native.icon must reference a .png file');
+    } else {
+      const iconPath = path.resolve(project, icon);
+      if (!iconPath.startsWith(project + path.sep) || !fs.existsSync(iconPath) || !fs.statSync(iconPath).isFile()) {
+        errors.push(`native.icon not found in project: ${icon}`);
+      } else {
+        const head = Buffer.alloc(8);
+        const fd = fs.openSync(iconPath, 'r');
+        try { fs.readSync(fd, head, 0, 8, 0); } finally { fs.closeSync(fd); }
+        if (!head.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+          errors.push(`native.icon must be a valid PNG file: ${icon}`);
+        } else out.icon = icon;
+      }
+    }
+  }
+  if (errors.length) throw new Error('Invalid native settings:\n' + errors.map(e => '  - ' + e).join('\n'));
+  return out;
+}
+
+function buildLinuxInstallScript({ name, title, appId, execName, hasIcon, studioName }) {
+  const templatePath = path.join(__dirname, 'linux-install.sh');
+  let script = fs.readFileSync(templatePath, 'utf8');
+  const replacements = {
+    '@APP_NAME@': shellQuote(name),
+    '@APP_TITLE@': shellQuote(String(title || name).replace(/[\r\n]+/g, ' ')),
+    '@APP_ID@': shellQuote(appId),
+    '@EXEC_NAME@': shellQuote(execName),
+    '@ICON_SOURCE@': shellQuote(hasIcon ? 'icon.png' : ''),
+    '@STUDIO_NAME@': shellQuote(studioName || DEFAULT_STUDIO_NAME),
+  };
+  for (const [token, value] of Object.entries(replacements)) script = script.split(token).join(value);
+  return script;
+}
+
+const SETUP_MAGIC = Buffer.from('TMRSU001', 'ascii');
+const SETUP_FOOTER_SIZE = 48;
+
+function buildWindowsSetupExe({ stub, gameExe, config, name, fileName, iconBuffer }) {
+  let base = stub;
+  try {
+    base = pe.addResources(stub, {
+      title: `${config.title || name} Setup`,
+      versionName: config.versionName,
+      fileName: `${name}-setup.exe`,
+      iconPng: iconBuffer || null,
+    });
+  } catch (err) {
+    // Older/small stubs may not have room for a new section; the appended
+    // payload footer still works without the extra resources.
+  }
+  const sanitize = (value) => String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const configText = [
+    'studioName=' + sanitize(config.studioName || DEFAULT_STUDIO_NAME),
+    'name=' + sanitize(name),
+    'title=' + sanitize(config.title || name),
+    'exeName=' + sanitize(fileName),
+    'appId=' + sanitize(config.appId || ''),
+    '',
+  ].join('\n');
+  const configBuf = Buffer.from(configText, 'utf8');
+  const payloadOffset = (base.length + 7) & ~7;
+  const configOffset = (payloadOffset + gameExe.length + 7) & ~7;
+  const footerOffset = configOffset + configBuf.length;
+  const out = Buffer.alloc(footerOffset + SETUP_FOOTER_SIZE);
+  base.copy(out, 0);
+  gameExe.copy(out, payloadOffset);
+  configBuf.copy(out, configOffset);
+  SETUP_MAGIC.copy(out, footerOffset);
+  out.writeBigUInt64LE(BigInt(payloadOffset), footerOffset + 8);
+  out.writeBigUInt64LE(BigInt(gameExe.length), footerOffset + 16);
+  out.writeBigUInt64LE(BigInt(configOffset), footerOffset + 24);
+  out.writeBigUInt64LE(BigInt(configBuf.length), footerOffset + 32);
+  return out;
+}
+
+function writeEmbeddedPack(binary, pack) {
+  const aligned = (binary.length + 7) & ~7;
+  const out = Buffer.alloc(aligned + pack.length + FOOTER_SIZE);
+  binary.copy(out, 0);
+  pack.copy(out, aligned);
+  const footer = FOOTER_MAGIC;
+  footer.copy(out, aligned + pack.length);
+  out.writeBigUInt64LE(BigInt(aligned), aligned + pack.length + 8);
+  out.writeBigUInt64LE(BigInt(pack.length), aligned + pack.length + 16);
+  return out;
+}
+
+function exportNative(projectPath, platform, options = {}) {
+  if (!projectPath) throw new Error('Project path is required.');
+  platform = String(platform || '').toLowerCase();
+  if (!['linux', 'windows', 'android'].includes(platform)) {
+    throw new Error('Unsupported native export platform: ' + platform);
+  }
+  const project = path.resolve(projectPath);
+  const root = getRoot(options);
+  const log = typeof options.onLog === 'function' ? options.onLog : () => {};
+  const config = loadNativeConfig(project, options);
+  log('Validating TSL project...');
+  let compiled;
+  try {
+    compiled = tslb.compileProject(project);
+  } catch (err) {
+    throw new Error(err.message);
+  }
+  const fontDir = options.fontDir
+    ? path.resolve(options.fontDir)
+    : path.join(root, 'TME', 'tme', 'templates', 'web', '_font');
+  log('Packing assets and bytecode...');
+  const pack = tmpk.packGame({
+    projectDir: project,
+    tslbBuffer: compiled.buffer,
+    fontDir,
+    config,
+  });
+  log(`Packed ${compiled.functions.length} function(s), ${pack.length} packed bytes`);
+
+  const runtimeDir = resolveRuntimeDir(root, options);
+  const name = sanitizeName(options.name || path.basename(project));
+  const exportRoot = options.exportRoot ? path.resolve(options.exportRoot) : path.join(project, 'exports');
+  const folderName = `${name}-${platform}-native`;
+  const outDir = path.join(exportRoot, folderName);
+  fs.mkdirSync(exportRoot, { recursive: true });
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+
+  if (platform === 'linux' || platform === 'windows') {
+    const templateName = platform === 'linux' ? 'tmr-linux' : 'tmr-windows.exe';
+    const templatePath = options.templatePath
+      ? path.resolve(options.templatePath)
+      : path.join(runtimeDir, templateName);
+    if (!fs.existsSync(templatePath)) {
+      throw new Error(`Native runtime template is missing: ${templatePath}. Run scripts/fetch_tmr.sh to fetch TMR ${readRuntimeVersion(root) || ''}, or set TMR_RUNTIME_DIR.`);
+    }
+    let binary = fs.readFileSync(templatePath);
+    const fileName = platform === 'windows' ? `${name}.exe` : name;
+    if (platform === 'windows') {
+      const iconPng = config.icon ? fs.readFileSync(path.resolve(project, config.icon)) : null;
+      binary = pe.addResources(binary, {
+        title: config.title,
+        versionName: config.versionName,
+        fileName,
+        iconPng,
+      });
+      log('Added PE version resource' + (iconPng ? ' and launcher icon' : ''));
+    }
+    const output = writeEmbeddedPack(binary, pack);
+    const target = path.join(outDir, fileName);
+    fs.writeFileSync(target, output);
+    if (platform === 'linux') {
+      fs.chmodSync(target, 0o755);
+      let hasIcon = false;
+      if (config.icon) {
+        const iconPng = iconPngAtSize(fs.readFileSync(path.resolve(project, config.icon)), 256);
+        fs.writeFileSync(path.join(outDir, 'icon.png'), iconPng);
+        hasIcon = true;
+      }
+      const installScript = buildLinuxInstallScript({
+        name,
+        title: config.title,
+        appId: config.appId,
+        execName: fileName,
+        hasIcon,
+        studioName: config.studioName,
+      });
+      const installPath = path.join(outDir, 'install.sh');
+      fs.writeFileSync(installPath, installScript, { mode: 0o755 });
+      fs.chmodSync(installPath, 0o755);
+      log(`Wrote install.sh (installs to ~/${config.studioName}/${name})`);
+    } else {
+      const setupTemplatePath = options.setupTemplatePath
+        ? path.resolve(options.setupTemplatePath)
+        : path.join(runtimeDir, 'tmr-windows-setup.exe');
+      if (!fs.existsSync(setupTemplatePath)) {
+        throw new Error(`Windows setup template is missing: ${setupTemplatePath}. Run scripts/fetch_tmr.sh to fetch TMR ${readRuntimeVersion(root) || ''}, or set TMR_RUNTIME_DIR.`);
+      }
+      const iconBuffer = config.icon ? fs.readFileSync(path.resolve(project, config.icon)) : null;
+      const setupExe = buildWindowsSetupExe({
+        stub: fs.readFileSync(setupTemplatePath),
+        gameExe: output,
+        config,
+        name,
+        fileName,
+        iconBuffer,
+      });
+      const setupName = `${name}-setup.exe`;
+      fs.writeFileSync(path.join(outDir, setupName), setupExe);
+      log(`Wrote ${setupName} (installs to %USERPROFILE%\\${config.studioName}\\${name})`);
+    }
+    log(`Embedded ${platform} runtime and game pack`);
+    return {
+      platform,
+      name,
+      config,
+      directory: outDir,
+      executable: target,
+      archive: null,
+      size: output.length,
+    };
+  }
+  // Android export (APK template patching + signing) is implemented in android.js.
+  const android = require('./android');
+  return android.exportAndroid({
+    project, root, outDir, name, config, pack, compiled,
+    runtimeDir, options, log,
+  });
+}
+
+module.exports = {
+  exportNative, loadNativeConfig, validateNativeSettings, resolveRuntimeDir, readRuntimeVersion,
+  writeEmbeddedPack, FOOTER_MAGIC, FOOTER_SIZE, DEFAULT_STUDIO_NAME,
+  buildWindowsSetupExe, SETUP_MAGIC, SETUP_FOOTER_SIZE,
+};

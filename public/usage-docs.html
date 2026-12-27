@@ -31,16 +31,15 @@
     </ul>
 
     <h2>Build TMG from source</h2>
-    <p>From the TMG-Windows source folder, run <code>.\build.ps1</code>. It downloads the latest released TMA-Windows runtime, copies the TMG server and web UI around it, and creates a portable ZIP under <code>dist\</code>.</p>
+    <p>From the TMG-Windows source folder, run <code>.\build.ps1</code> (or <code>.\pack.ps1</code> for packaging only). It embeds the Node.js Windows and Linux runtimes, TMA-Windows, <code>tma-linux/</code>, the pinned TMR native templates and the TMG server/UI into a self-contained offline ZIP under <code>dist\</code>.</p>
     <ul>
-      <li>The working app is written to <code>tma/build/tmg</code></li>
       <li>The portable app folder and archive are written under <code>dist/</code></li>
       <li>A fresh build needs the Chromium source dependencies and network access; later builds reuse the downloaded source and build cache</li>
     </ul>
 
     <h2>Projects</h2>
     <h3>New Project</h3>
-    <p>Enter a project name and location, then press <b>Create</b> — the dialog closes instantly and a blocking overlay shows each setup step (copying TME and TSL) until everything is ready, then the project opens itself.</p>
+    <p>Enter a project name and location, then press <b>Create</b> — TMG creates only <code>game.tsl</code> and <code>.tmeconfig</code>; build, run and export always use the embedded TME and TSL.</p>
     <h3>Open Project</h3>
     <ul>
       <li>Pick a folder, or reopen one from <b>Recent</b> (shows full paths, no item limit)</li>
@@ -88,20 +87,24 @@
 
     <p>Unsaved Tile Set work is restored from <code>.tileset-session.json</code>; Tile Map drafts and its tileset palette are restored from <code>.tilemap-session.json</code>. Both files live in the open project root and are skipped by the build. Existing browser drafts are moved into the open project once, then removed from browser storage. Each project keeps its own work. Closing or switching projects waits for pending tool saves.</p>
 
+    <h2>Native export (TMR)</h2>
+    <p>Use <b>Export → Export Windows (Native .exe)</b>, <b>Export Linux (Wayland Native)</b> or <b>Export Android (Native .apk)</b> to build a single native runtime file. To change the app icon, put <code>icon.png</code> in the project root: the same file is used for the Android launcher icon, the Windows executable/window icon, and the Linux Wayland window icon. You can select a different PNG with <code>native.icon</code> in <code>.tmeconfig</code>. Set <b>Studio Name</b> in <b>File → Project Settings</b> (<code>native.studioName</code>, default <code>Time And Time Studio</code>): Linux exports include <code>install.sh</code> that installs the game into <code>~/&lt;Studio Name&gt;/&lt;name&gt;</code> and adds <code>~/.local/share/applications/&lt;appId&gt;.desktop</code> (with icon) so it appears in the Super / application menu; Windows native exports include the runnable <code>&lt;name&gt;.exe</code> plus <code>&lt;name&gt;-setup.exe</code> that installs into <code>%USERPROFILE%\&lt;Studio Name&gt;\&lt;name&gt;</code> and creates Desktop + Start Menu shortcuts. Linux native apps require a Wayland session; Android requires API 26+.</p>
+
     <h2>App data files</h2>
     <p>App preferences, recent projects, and window state are stored in <code>%USERPROFILE%\.tmg-studio\app-state.json</code>. Set <code>TMG_HOME</code> to use a different app data folder. These files are separate from the tool drafts inside each project. Existing browser data is imported once and removed from browser storage only after the JSON files have been saved successfully. Active app state uses JSON files.</p>
 
-    <h2>Exclude files and folders from game builds</h2>
-    <p>Open <b>File → Build Settings</b> to enter excluded files or folders, one path per line, then press <b>Save Settings</b>. This creates or updates <code>.tmeconfig</code> in the game project root. You can also edit its JSON directly:</p>
+    <h2>Project Settings and .tmeconfig</h2>
+    <p>Open <b>File → Project Settings</b> to edit <code>.tmeconfig</code> for the open project. It includes excluded files/folders and the native export section (title, app ID, version name/code, width, height, orientation and icon). Put <code>icon.png</code> in the project root to use it automatically; uncheck or disable the automatic icon or enter another project-relative PNG path to override it. Android icons are converted to mipmap sizes 48/72/96/144/192 px, Windows to 16/32/48/256 px, and Linux to Wayland ARGB sizes 16–256 px.</p>
+    <p>For exclusions, enter one path per line then press <b>Save Settings</b>. This creates or updates <code>.tmeconfig</code> in the game project root. You can also edit its JSON directly:</p>
     <pre>{
   "exclude": ["art/source", "tools", "notes.txt", "art/draft.png", "unused.tsl"]
 }</pre>
-    <p>Each listed file is skipped; each listed folder and all its descendants are skipped during TSL compilation and asset copying. Paths match from the project root, so <code>art/source</code> does not exclude <code>art/source-extra</code>. Use file or folder paths without wildcards, absolute paths, or <code>..</code>. The config is optional for existing projects and is never copied into <code>dist/</code>. Use <b>Update → Update TME</b> to install this build support into an existing game project, then use <b>File → Build Settings</b>.</p>
+    <p>Each listed file is skipped; each listed folder and all its descendants are skipped during TSL compilation and asset copying. Paths match from the project root, so <code>art/source</code> does not exclude <code>art/source-extra</code>. Use file or folder paths without wildcards, absolute paths, or <code>..</code>. The config is optional for existing projects and is never copied into <code>dist/</code>. Use <b>File → Project Settings</b>.</p>
 
     <h2>View menu and documentation</h2>
     <ul>
       <li><b>Toggle Sidebar</b> / <b>Toggle Bottom Panel</b> — show or hide panels</li>
-      <li><b>TSL Docs</b>, <b>TME Docs</b>, <b>API Docs</b>, <b>Usage Docs</b> — open as tabs alongside your files; close with the tab's ×</li>
+      <li><b>TSL Docs</b>, <b>TME Docs</b>, <b>API Docs</b>, <b>Usage Docs</b>, <b>Sound Tool Docs</b> — open as tabs alongside your files; close with the tab's ×</li>
       <li>Every reference doc has a topic dropdown at the top of the page</li>
       <li><b>API Docs</b> includes a command search box and TSL / TME filters</li>
       <li><b>Help → About TMG</b> shows version info</li>
@@ -109,7 +112,7 @@
 
     <h2>Update menu</h2>
     <ul>
-      <li><b>Update TME</b> / <b>Update TSL</b> / <b>Update All</b> — copy the bundled TME and TSL versions into the project; matching engine files are replaced</li>
+      <li>TMG always uses its embedded TME and TSL; project-local copies are ignored</li>
     </ul>
 
     <h2>Status bar</h2>
@@ -121,4 +124,12 @@
 
     <h2>Profiler</h2>
     <p>Open the <b>Profiler</b> tab in the bottom panel to inspect FPS, draw calls, CPU, RAM and GPU usage. Press <code>F3</code> or click <b>HUD (F3)</b> for the compact overlay; use <b>Pause</b>, <b>Reset Peak</b> and <b>Export JSON</b> to inspect performance data.</p>
+    <h2>Language</h2>
+    <p>TMG's interface text comes from <code>public/lang/tmg.en</code> (default English). Open <b>File → TMG Settings…</b> and choose <b>Display language</b> to switch languages instantly. Every language file named <code>tmg.&lt;code&gt;</code> in <code>public/lang/</code> — for example <code>tmg.th</code> — is detected automatically and appears in the selector without code changes or a restart; a missing translation falls back to English.</p>
+
+    <h2>Sound Tool</h2>
+    <p>Open <b>Tool → Sound Tool</b> to compose music, record clips and export WAV files. Work in progress is kept in the project's hidden <code>.sound-session.json</code> draft; editable songs are saved as <code>sound/*.tmsong</code> with raw clips in <code>sound/clips/</code>. Raw clips are never copied into <code>dist/</code> or the game pack. Use <b>File → Export Song WAV</b> or <b>Export Clip WAV</b> to write 16-bit 48 kHz WAV into the project (default <code>assets/</code>) for <code>audio.play()</code>.</p>
+    <p>All editing, building, preview and export features work offline because the Node.js runtime, TMA Linux/Windows runtimes, TMR native templates, fonts, docs and TME/TSL engines are embedded in TMG. Only features that inherently use the network, such as <b>Push to GitHub</b>, require an internet connection.</p>
+    <p>The inspector is split into <b>Instruments</b>, <b>Clips</b> and <b>Note Clip</b> tabs. Instruments are synthesized by code (no SoundFont): 34 curated Western instruments across Karplus-Strong, bowed/wind waveguide, modal, FM, additive, subtractive and drum engines plus 11 Chinese instruments, all with English instrument names. Legacy General MIDI <code>gm-1</code>…<code>gm-120</code> songs still load. The full-width piano keyboard keeps fixed key widths, shows more octaves on wider windows, and changes octave with the mouse wheel.</p>
+    <p>Recording uses the server's native PipeWire/PulseAudio capture (pactl/parec at 48 kHz mono, the same approach as TMS), with a microphone source selector; no browser microphone permission is needed. On Windows microphone capture is not available in this build; other Sound Tool features work offline. The noise reduction switch uses the TMS VoiceDenoiser (voice only, off by default, 2,048-sample latency compensated); raw recorded audio is always preserved. Drag a clip chip from <b>Clips</b> onto a note (or an empty grid cell) to attach it; the note draws its waveform in the piano roll and opens the <b>Note Clip</b> tab for per-note trim start/end, fade in/out, preview and detach. The piano roll is drawn with the TME engine (WebGPU in TMA, WebGL fallback) while waveforms are SVG. The piano roll has a custom scrollbar overlay (vertical/horizontal) flush with the roll edges and corner, with draggable thumbs; native scrollbars are hidden. Full guide: <code>docs/SOUND_TOOL.md</code> (also in View → Sound Tool Docs). The piano roll and TME games expose <code>hitbox(x, y, boxX, boxY, boxWidth, boxHeight)</code> and <code>checkhit(ax, ay, aw, ah, bx, by, bw, bh)</code> returning true/false; strict TSL validation checks argument count/types and positive box sizes. See TME Docs and API Docs.</p>
 </div>

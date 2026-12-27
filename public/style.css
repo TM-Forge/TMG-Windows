@@ -2,6 +2,9 @@
 @font-face{font-family:Kanit;src:url('fonts/kanit/Kanit-Medium.ttf') format('truetype');font-weight:500;font-style:normal;font-display:swap}
 @font-face{font-family:Kanit;src:url('fonts/kanit/Kanit-SemiBold.ttf') format('truetype');font-weight:600;font-style:normal;font-display:swap}
 @font-face{font-family:Kanit;src:url('fonts/kanit/Kanit-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url('fonts/jetbrains-mono/JetBrainsMono-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url('fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf') format('truetype');font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url('fonts/jetbrains-mono/JetBrainsMono-Bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:swap}
 /* Owner: Time And Time Studio
    Date: 2026-09-22 20:55 +0700
    */
@@ -685,7 +688,8 @@ button:disabled:hover {
   width: 100%;
   height: 100%;
   border: 0;
-  background: #fff;
+  background: var(--bg-primary);
+  color-scheme: dark;
 }
 
 .docs-view.active {
@@ -1262,6 +1266,37 @@ input, textarea {
   -webkit-user-drag: none;
 }
 
+.editor-wrapper.audio-mode > .line-numbers,
+.editor-wrapper.audio-mode > .editor-code-area {
+  display: none;
+}
+
+.audio-preview {
+  display: none;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+
+.editor-wrapper.audio-mode .audio-preview {
+  display: flex;
+}
+
+.audio-preview-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.audio-preview-stage audio {
+  width: min(560px, 100%);
+}
+
 .syntax-overlay {
   position: absolute;
   top: 0;
@@ -1821,7 +1856,7 @@ textarea:-moz-autofill:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: 10px 12px 10px 16px;
   border-bottom: 1px solid var(--border-dark);
 }
 
@@ -1832,17 +1867,117 @@ textarea:-moz-autofill:focus {
 }
 
 .modal-close {
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  font-size: 18px;
-  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
   padding: 0;
-  line-height: 1;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  font-size: 0;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.modal-close::before,
+.modal-close::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 2px;
+  background: currentColor;
+  transform: translate(-50%, -50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.modal-close::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
 }
 
 .modal-close:hover {
+  background: var(--bg-active);
+  border-color: var(--border-dark);
   color: var(--accent);
+}
+
+/* GitHub push dialog */
+.github-modal {
+  width: min(520px, 92vw);
+  max-width: 520px;
+}
+
+.github-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.github-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 1;
+  margin: 0;
+}
+
+.github-header .modal-title {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.2;
+}
+
+#github-revert {
+  margin-right: auto;
+}
+
+.github-field {
+  margin-bottom: 12px;
+}
+
+.github-field label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.github-field input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.github-status {
+  min-height: 18px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.github-status.success {
+  color: var(--success);
+}
+
+.github-status.error {
+  color: var(--error);
 }
 
 .modal-body {
@@ -2088,7 +2223,7 @@ textarea:-moz-autofill:focus {
 }
 
 .signature-header {
-  font-family: 'Kanit', monospace;
+  font-family: 'JetBrains Mono', monospace;
   font-weight: bold;
   color: var(--accent);
   margin-bottom: 6px;
@@ -2216,8 +2351,9 @@ textarea:-moz-autofill:focus {
 /* Pixel tool live values (position/size/zoom/rotation) - far left of the
    bar, hidden while empty. They shrink/ellipsize before anything else, so
    the path and clock never shift when they fill up. */
-.tool-status { color: var(--text-secondary); }
-.tool-status:empty { display: none; }
+.tool-status { display: none; color: var(--text-secondary); }
+body.pixel-tool-active .tool-status { display: inline; }
+body.pixel-tool-active .tool-status:empty { display: none; }
 .tool-status { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .status-clock {
@@ -2286,18 +2422,42 @@ textarea:-moz-autofill:focus {
 }
 
 .recent-remove {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  font-family: 'Kanit', sans-serif;
-  font-size: 13px;
-  line-height: 1;
-  padding: 0 3px;
-  cursor: pointer;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  font-size: 0;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.recent-remove::before,
+.recent-remove::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 12px;
+  height: 2px;
+  background: currentColor;
+  transform: translate(-50%, -50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.recent-remove::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
 }
 
 .recent-remove:hover {
+  background: var(--bg-active);
+  border-color: var(--border-dark);
   color: var(--accent);
 }
 

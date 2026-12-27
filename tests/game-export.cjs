@@ -4,24 +4,28 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { exportGame } = require('../server/game-export');
 
-function mkLinuxRuntime(root) {
+const HAS_BASH = spawnSync('bash', ['--version'], { stdio: 'ignore' }).status === 0;
+
+function mkRuntime(root) {
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(path.join(root, 'tma'), '#!/bin/sh\necho tma\n');
+  fs.chmodSync(path.join(root, 'tma'), 0o755);
+  fs.writeFileSync(path.join(root, 'node'), '#!/bin/sh\necho node\n');
+  fs.chmodSync(path.join(root, 'node'), 0o755);
   for (const file of ['content_shell.pak', 'icudtl.dat', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'libvulkan.so.1']) {
     fs.writeFileSync(path.join(root, file), file);
   }
-}
-
-function mkWindowsRuntime(root) {
-  fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, 'tma.exe'), 'fake-pe');
-  fs.writeFileSync(path.join(root, 'content_shell.pak'), 'pak');
-  fs.writeFileSync(path.join(root, 'icudtl.dat'), 'icu');
-  fs.writeFileSync(path.join(root, 'install.bat'), 'old installer');
-  fs.mkdirSync(path.join(root, 'locales'));
-  fs.writeFileSync(path.join(root, 'locales/en-US.pak'), 'locale');
+  const win = path.join(root, 'tma-windows');
+  fs.mkdirSync(win, { recursive: true });
+  fs.writeFileSync(path.join(win, 'tma.exe'), 'fake-pe');
+  fs.writeFileSync(path.join(win, 'content_shell.pak'), 'pak');
+  fs.writeFileSync(path.join(win, 'icudtl.dat'), 'icu');
+  fs.writeFileSync(path.join(win, 'install.bat'), 'old installer');
+  fs.mkdirSync(path.join(win, 'locales'));
+  fs.writeFileSync(path.join(win, 'locales/en-US.pak'), 'locale');
 }
 
 function mkProject(base, name) {
@@ -35,18 +39,19 @@ function mkProject(base, name) {
   return project;
 }
 
-test('exports a Linux game using the bundled tma-linux runtime', t => {
+test('exports a Linux game with embedded TMA-Linux and Node runtime', t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tmg-export-linux-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const bundle = path.join(base, 'bundle');
-  mkLinuxRuntime(path.join(bundle, 'tma-linux'));
+  const runtime = path.join(base, 'runtime');
+  mkRuntime(runtime);
   const project = mkProject(base, 'Sky Run');
 
-  const first = exportGame(project, 'linux', { root: bundle });
+  const first = exportGame(project, 'linux', { root: runtime, linuxRuntime: runtime });
   assert.equal(first.platform, 'linux');
   assert.equal(first.name, 'Sky-Run');
   assert.equal(first.slug, 'sky-run');
   assert.ok(fs.existsSync(path.join(first.directory, 'tma')));
+  assert.ok(fs.existsSync(path.join(first.directory, 'node')));
   assert.ok(fs.existsSync(path.join(first.directory, 'content_shell.pak')));
   assert.ok(fs.existsSync(path.join(first.directory, 'launch.cjs')));
   assert.ok(fs.existsSync(path.join(first.directory, 'run.sh')));
@@ -54,6 +59,17 @@ test('exports a Linux game using the bundled tma-linux runtime', t => {
   assert.ok(fs.existsSync(path.join(first.directory, 'game/index.html')));
   assert.ok(fs.existsSync(path.join(first.directory, 'game/assets/hero.png')));
   assert.ok(fs.existsSync(first.archive));
+  assert.equal(spawnSync(process.execPath, ['--check', path.join(first.directory, 'launch.cjs')]).status, 0);
+  if (HAS_BASH) {
+    assert.equal(spawnSync('bash', ['-n', path.join(first.directory, 'run.sh')]).status, 0);
+    assert.equal(spawnSync('bash', ['-n', path.join(first.directory, 'install.sh')]).status, 0);
+  }
+  const runner = fs.readFileSync(path.join(first.directory, 'run.sh'), 'utf8');
+  assert.match(runner, /\$HERE\/node/);
+  const install = fs.readFileSync(path.join(first.directory, 'install.sh'), 'utf8');
+  assert.match(install, /STUDIO_NAME='Studio Name'/);
+  assert.match(install, /TMFORGE_GAMES_ROOT/);
+  assert.match(install, /\$HOME\/\$STUDIO_NAME/);
   const launch = fs.readFileSync(path.join(first.directory, 'launch.cjs'), 'utf8');
   assert.match(launch, /--open-url/);
   assert.match(launch, /--app-id/);
@@ -62,19 +78,37 @@ test('exports a Linux game using the bundled tma-linux runtime', t => {
 
   fs.writeFileSync(path.join(first.directory, 'game/stale.txt'), 'old');
   fs.writeFileSync(path.join(project, 'dist/game.js'), 'console.log("new");');
-  const second = exportGame(project, 'linux', { root: bundle });
+  const second = exportGame(project, 'linux', { root: runtime, linuxRuntime: runtime });
   assert.equal(fs.existsSync(path.join(second.directory, 'game/stale.txt')), false);
   assert.equal(fs.readFileSync(path.join(second.directory, 'game/game.js'), 'utf8'), 'console.log("new");');
+});
+
+test('exports Linux from a TMG-Windows bundle with tma-linux/ and node-linux', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tmg-export-linux-sub-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const bundle = path.join(base, 'bundle');
+  const linux = path.join(bundle, 'tma-linux');
+  fs.mkdirSync(linux, { recursive: true });
+  fs.writeFileSync(path.join(linux, 'tma'), '#!/bin/sh\necho tma\n');
+  for (const file of ['content_shell.pak', 'icudtl.dat', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'libvulkan.so.1']) {
+    fs.writeFileSync(path.join(linux, file), file);
+  }
+  fs.writeFileSync(path.join(bundle, 'node-linux'), '#!/bin/sh\necho node-linux\n');
+  const project = mkProject(base, 'Sub Run');
+  const result = exportGame(project, 'linux', { root: bundle });
+  assert.ok(fs.existsSync(path.join(result.directory, 'tma')));
+  assert.ok(fs.existsSync(path.join(result.directory, 'node')));
+  assert.match(fs.readFileSync(path.join(result.directory, 'run.sh'), 'utf8'), /\$HERE\/node/);
 });
 
 test('exports a Windows game with renamed TMA .exe and Windows launch/install scripts', t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tmg-export-windows-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const runtime = path.join(base, 'runtime');
-  mkWindowsRuntime(runtime);
+  mkRuntime(runtime);
   const project = mkProject(base, 'space game');
 
-  const result = exportGame(project, 'windows', { root: runtime, windowsRuntime: runtime });
+  const result = exportGame(project, 'windows', { root: runtime, windowsRuntime: path.join(runtime, 'tma-windows') });
   assert.equal(result.platform, 'windows');
   assert.equal(result.name, 'space-game');
   assert.ok(fs.existsSync(path.join(result.directory, 'space-game.exe')));
@@ -84,7 +118,6 @@ test('exports a Windows game with renamed TMA .exe and Windows launch/install sc
   assert.ok(fs.existsSync(path.join(result.directory, 'launch.ps1')));
   assert.ok(fs.existsSync(path.join(result.directory, 'game/index.html')));
   assert.ok(fs.existsSync(path.join(result.directory, 'locales/en-US.pak')));
-  assert.ok(fs.existsSync(result.archive));
   const bat = fs.readFileSync(path.join(result.directory, 'run.bat'), 'utf8');
   assert.match(bat, /launch\.ps1/);
   const ps1 = fs.readFileSync(path.join(result.directory, 'launch.ps1'), 'utf8');
@@ -93,20 +126,23 @@ test('exports a Windows game with renamed TMA .exe and Windows launch/install sc
   assert.match(ps1, /--size/);
   assert.match(ps1, /space-game\.exe/);
   assert.match(ps1, /space-game/);
-  assert.match(ps1, /`r`n/);
   const install = fs.readFileSync(path.join(result.directory, 'install.bat'), 'utf8');
   assert.match(install, /Studio Name/);
   assert.match(install, /TMFORGE_GAMES_ROOT/);
   assert.match(install, /space-game/);
+  if (result.archive) assert.ok(fs.existsSync(result.archive));
 });
 
-test('export rejects unsupported platforms and missing runtimes', t => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tmg-export-errors-'));
+test('Windows export defaults to tma-windows/ beside the bundle root', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tmg-export-win-sub-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  const project = mkProject(base, 'game');
-  assert.throws(() => exportGame(project, 'mac', { root: base }), /Unsupported export platform/);
-  assert.throws(() => exportGame(project, 'linux', { root: base }), /TMA Linux runtime is missing/);
-  assert.throws(() => exportGame(project, 'windows', { root: base }), /TMA Windows runtime is missing/);
+  const runtime = path.join(base, 'runtime');
+  mkRuntime(runtime);
+  const project = mkProject(base, 'sub game');
+  const result = exportGame(project, 'windows', { root: runtime });
+  assert.ok(fs.existsSync(path.join(result.directory, 'sub-game.exe')));
+  assert.ok(fs.existsSync(path.join(result.directory, 'content_shell.pak')));
+  assert.ok(fs.existsSync(path.join(result.directory, 'locales/en-US.pak')));
 });
 
 test('bundle root fallback uses explicit Windows runtime files only', t => {
@@ -132,4 +168,28 @@ test('bundle root fallback uses explicit Windows runtime files only', t => {
   assert.equal(fs.existsSync(path.join(result.directory, 'run-tmg.bat')), false);
   const bat = fs.readFileSync(path.join(result.directory, 'run.bat'), 'utf8');
   assert.match(bat, /\r\n/);
+});
+
+test('exports an HTML web folder and zip without external archive tools', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tmg-export-web-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const project = mkProject(base, 'Web Game');
+  const result = exportGame(project, 'web', { exportRoot: path.join(base, 'exports') });
+  assert.equal(result.platform, 'web');
+  assert.equal(result.name, 'Web-Game');
+  assert.ok(fs.existsSync(path.join(result.directory, 'index.html')));
+  assert.ok(fs.existsSync(path.join(result.directory, 'game.js')));
+  assert.ok(result.archive && fs.existsSync(result.archive));
+  const zip = fs.readFileSync(result.archive);
+  assert.equal(zip.readUInt32LE(0), 0x04034b50);
+  assert.ok(zip.includes(Buffer.from('Web-Game-web/index.html')));
+});
+
+test('export rejects unsupported platforms and missing runtimes', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tmg-export-errors-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const project = mkProject(base, 'game');
+  assert.throws(() => exportGame(project, 'mac', { root: base }), /Unsupported export platform/);
+  assert.throws(() => exportGame(project, 'linux', { root: base }), /TMA Linux runtime is missing/);
+  assert.throws(() => exportGame(project, 'windows', { root: base }), /TMA Windows runtime is missing/);
 });

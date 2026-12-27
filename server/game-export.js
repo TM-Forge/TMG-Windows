@@ -6,8 +6,9 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
-const zlib = require('zlib');
+const { createZip } = require('./native/zip');
+const { createTarGz } = require('./native/tar');
+const { readProjectStudioName, shellQuote } = require('./native/studio');
 
 const LINUX_RUNTIME_FILES = [
   'tma',
@@ -17,7 +18,9 @@ const LINUX_RUNTIME_FILES = [
   'v8_context_snapshot.bin',
   'libvulkan.so.1',
 ];
+
 const LINUX_RUNTIME_DIRS = [];
+const WINDOWS_SKIP = new Set(['tma.exe', 'install.bat']);
 const WINDOWS_RUNTIME_FILES = [
   'content_shell.pak',
   'icudtl.dat',
@@ -40,23 +43,6 @@ function sanitizeName(value) {
 
 function slugFor(value) {
   return sanitizeName(value).toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'game';
-}
-
-function readStudioName(projectDir) {
-  try {
-    const file = path.join(projectDir, '.tmeconfig');
-    if (!fs.existsSync(file)) return 'Time And Time Studio';
-    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const raw = config?.native?.studioName;
-    if (typeof raw !== 'string') return 'Time And Time Studio';
-    const value = raw.trim();
-    if (!value || value === '.' || value === '..' || /[\\/\0\r\n]/.test(value)) return 'Time And Time Studio';
-    return value;
-  } catch { return 'Time And Time Studio'; }
-}
-
-function shellQuote(value) {
-  return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }
 
 function batchSafe(value) {
@@ -163,7 +149,7 @@ server.listen(0, '127.0.0.1', () => {
 `;
 }
 
-function windowsLauncherSource(slug, exeName, studioName) {
+function windowsLauncherSource(slug, exeName, studioName = readProjectStudioName('.')) {
   const ps = `$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $gameDir = [IO.Path]::GetFullPath((Join-Path $root 'game'))
@@ -234,7 +220,7 @@ try {
         $body = [IO.File]::ReadAllBytes($target)
       }
       if ($null -eq $body) { $body = [byte[]]@() }
-      $head = "HTTP/1.1 $status\`r\`nContent-Type: $mime\`r\`nContent-Length: $($body.Length)\`r\`nCache-Control: no-cache\`r\`nConnection: close\`r\`n\`r\`n"
+      $head = "HTTP/1.1 $status\\r\\nContent-Type: $mime\\r\\nContent-Length: $($body.Length)\\r\\nCache-Control: no-cache\\r\\nConnection: close\\r\\n\\r\\n"
       $headBytes = [System.Text.Encoding]::ASCII.GetBytes($head)
       $stream.Write($headBytes, 0, $headBytes.Length)
       if ($body.Length -gt 0) { $stream.Write($body, 0, $body.Length) }
@@ -253,109 +239,24 @@ try {
   const installer = `@echo off\r\nsetlocal EnableExtensions\r\nset "SRC_DIR=%~dp0"\r\nif "%SRC_DIR:~-1%"=="\\" set "SRC_DIR=%SRC_DIR:~0,-1%"\r\nset "ROOT=%USERPROFILE%\\${batchSafe(studioName)}"\r\nif defined TMFORGE_GAMES_ROOT set "ROOT=%TMFORGE_GAMES_ROOT%"\r\nset "DEST=%ROOT%\\${slug}"\r\nif not exist "%SRC_DIR%\\${exeName}" (\r\n  echo install: ${exeName} not found\r\n  exit /b 1\r\n)\r\nif /I "%SRC_DIR%"=="%DEST%" exit /b 0\r\nif not exist "%ROOT%" mkdir "%ROOT%" >nul 2>nul\r\nif exist "%DEST%" rmdir /s /q "%DEST%"\r\nxcopy "%SRC_DIR%\\*" "%DEST%\\" /e /i /h /y /q >nul\r\nif errorlevel 1 exit /b 1\r\necho Installed ${slug} to: %DEST%\r\nexit /b 0\r\n`;
   return { ps, runner, installer };
 }
-
-
-function tarHeader(name, size, mode, type) {
-  const header = Buffer.alloc(512);
-  let prefix = '';
-  let shortName = name;
-  if (Buffer.byteLength(shortName) > 100) {
-    const split = shortName.lastIndexOf('/', Math.min(shortName.length - 1, 155));
-    if (split <= 0) throw new Error('Tar path is too long: ' + name);
-    prefix = shortName.slice(0, split);
-    shortName = shortName.slice(split + 1);
-  }
-  const write = (text, offset, length) => {
-    const bytes = Buffer.from(text, 'utf8');
-    if (bytes.length > length) throw new Error('Tar field overflow: ' + text);
-    bytes.copy(header, offset);
-  };
-  write(shortName, 0, 100);
-  write(mode.toString(8).padStart(7, '0') + '\0', 100, 8);
-  write('0000000\0', 108, 8);
-  write('0000000\0', 116, 8);
-  write(size.toString(8).padStart(11, '0') + '\0', 124, 12);
-  write(Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0', 136, 12);
-  header.fill(0x20, 148, 156);
-  write(type, 156, 1);
-  write('ustar\0', 257, 6);
-  write('00', 263, 2);
-  write('0000000\0', 329, 8);
-  write('0000000\0', 337, 8);
-  if (prefix) write(prefix, 345, 155);
-  let sum = 0;
-  for (const byte of header) sum += byte;
-  write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8);
-  return header;
-}
-
-function createTarGz(exportRoot, folderName, archive) {
-  const executable = new Set(['tma', 'run.sh', 'install.sh']);
-  const chunks = [];
-  const addEntry = (relative, fullPath, type, mode, size = 0) => {
-    chunks.push(tarHeader(relative + (type === '5' ? '/' : ''), size, mode, type));
-    if (type === '0') {
-      const data = fs.readFileSync(fullPath);
-      chunks.push(data);
-      const padding = (512 - (data.length % 512)) % 512;
-      if (padding) chunks.push(Buffer.alloc(padding));
-    }
-  };
-  const walk = (dir, relative) => {
-    addEntry(relative, dir, '5', 0o755);
-    const entries = fs.readdirSync(dir, { withFileTypes: true })
-      .sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      const rel = relative + '/' + entry.name;
-      if (entry.isDirectory()) {
-        walk(fullPath, rel);
-      } else if (entry.isFile()) {
-        const local = rel.slice(folderName.length + 1);
-        const mode = executable.has(local) ? 0o755 : 0o644;
-        const size = fs.statSync(fullPath).size;
-        addEntry(rel, fullPath, '0', mode, size);
-      }
-    }
-  };
-  walk(path.join(exportRoot, folderName), folderName);
-  chunks.push(Buffer.alloc(1024));
-  const tar = Buffer.concat(chunks);
-  fs.writeFileSync(archive, zlib.gzipSync(tar, { level: 6 }));
-}
-
 function createArchive(exportRoot, folderName, platform) {
-  const isWindows = process.platform === 'win32';
-  const tar = isWindows ? 'tar.exe' : 'tar';
-  if (platform === 'linux') {
-    const archive = path.join(exportRoot, folderName + '.tar.gz');
+  try {
+    if (platform === 'linux') {
+      const archive = path.join(exportRoot, folderName + '.tar.gz');
+      fs.rmSync(archive, { force: true });
+      return createTarGz(path.join(exportRoot, folderName), archive, folderName);
+    }
+    const archive = path.join(exportRoot, folderName + '.zip');
     fs.rmSync(archive, { force: true });
-    createTarGz(exportRoot, folderName, archive);
-    return fs.existsSync(archive) ? archive : null;
+    return createZip(path.join(exportRoot, folderName), archive, folderName);
+  } catch (error) {
+    return null;
   }
-  const archive = path.join(exportRoot, folderName + '.zip');
-  fs.rmSync(archive, { force: true });
-  if (isWindows) {
-    // Windows 10/11 ships bsdtar, which writes ZIP archives when the extension is .zip.
-    let result = spawnSync(tar, ['-a', '-c', '-f', archive, '-C', exportRoot, folderName], {
-      stdio: 'ignore', windowsHide: true
-    });
-    if (result.status === 0 && fs.existsSync(archive)) return archive;
-    const psQuote = (value) => "'" + String(value).replace(/'/g, "''") + "'";
-    const source = path.join(exportRoot, folderName);
-    const script = `Compress-Archive -LiteralPath ${psQuote(source)} -DestinationPath ${psQuote(archive)} -Force`;
-    result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      stdio: 'ignore', windowsHide: true
-    });
-    return result.status === 0 && fs.existsSync(archive) ? archive : null;
-  }
-  const result = spawnSync('zip', ['-qr', archive, folderName], { cwd: exportRoot, stdio: 'ignore' });
-  return result.status === 0 && fs.existsSync(archive) ? archive : null;
 }
 
 function exportGame(projectPath, platform, options = {}) {
   if (!projectPath) throw new Error('Project path is required.');
-  if (platform !== 'linux' && platform !== 'windows') {
+  if (platform !== 'linux' && platform !== 'windows' && platform !== 'web') {
     throw new Error('Unsupported export platform: ' + platform);
   }
   const project = path.resolve(projectPath);
@@ -375,19 +276,36 @@ function exportGame(projectPath, platform, options = {}) {
   const outDir = path.join(exportRoot, folderName);
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
-  const studioName = readStudioName(project);
+  const studioName = readProjectStudioName(project);
 
   const log = typeof options.onLog === 'function' ? options.onLog : () => {};
+  if (platform === 'web') {
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.cpSync(distDir, outDir, { recursive: true, force: true });
+    log('Copied static web build into ' + outDir);
+    const archive = createArchive(exportRoot, folderName, 'web');
+    log('Exported web package');
+    return {
+      platform: 'web',
+      name,
+      slug,
+      directory: outDir,
+      archive: archive || null,
+      executable: null,
+    };
+  }
   const gameDir = path.join(outDir, 'game');
   fs.cpSync(distDir, gameDir, { recursive: true, force: true });
   log('Copied built game files');
 
   let executable;
   if (platform === 'linux') {
-    const defaultLinuxRuntime = path.join(root, 'tma-linux');
-    const runtime = options.linuxRuntime
-      ? path.resolve(options.linuxRuntime)
-      : (fs.existsSync(path.join(defaultLinuxRuntime, 'tma')) ? defaultLinuxRuntime : root);
+    let runtime;
+    if (options.linuxRuntime) runtime = path.resolve(options.linuxRuntime);
+    else if (fs.existsSync(path.join(root, 'tma'))) runtime = root;
+    else if (fs.existsSync(path.join(root, 'tma-linux', 'tma'))) runtime = path.join(root, 'tma-linux');
+    else runtime = root;
     const tma = path.join(runtime, 'tma');
     if (!fs.existsSync(tma)) {
       throw new Error('TMA Linux runtime is missing from this TMG build: ' + tma);
@@ -399,32 +317,53 @@ function exportGame(projectPath, platform, options = {}) {
       copyIfExists(path.join(runtime, dir), path.join(outDir, dir));
     }
     fs.chmodSync(path.join(outDir, 'tma'), 0o755);
+    let bundledNode = null;
+    for (const candidate of [path.join(runtime, 'node'), path.join(root, 'node'), path.join(root, 'node-linux')]) {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) { bundledNode = candidate; break; }
+    }
+    if (bundledNode) {
+      fs.copyFileSync(bundledNode, path.join(outDir, 'node'));
+      try { fs.chmodSync(path.join(outDir, 'node'), 0o755); } catch { /* Windows has no POSIX mode */ }
+    }
     fs.writeFileSync(path.join(outDir, 'launch.cjs'), linuxLauncherSource(slug));
     fs.chmodSync(path.join(outDir, 'launch.cjs'), 0o644);
-    const runner = `#!/usr/bin/env bash\nset -euo pipefail\nHERE="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"\nexec node "$HERE/launch.cjs" "$@"\n`;
+    const runner = `#!/usr/bin/env bash\nset -euo pipefail\nHERE="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"\nNODE="$HERE/node"\nif [[ ! -x "$NODE" ]]; then NODE="$(command -v node || true)"; fi\nif [[ -z "$NODE" || ! -x "$NODE" ]]; then echo "Node runtime not found" >&2; exit 1; fi\nexec "$NODE" "$HERE/launch.cjs" "$@"\n`;
     fs.writeFileSync(path.join(outDir, 'run.sh'), runner);
     fs.chmodSync(path.join(outDir, 'run.sh'), 0o755);
     const install = `#!/usr/bin/env bash\nset -euo pipefail\nAPP_NAME="${slug}"\nSTUDIO_NAME=${shellQuote(studioName)}\nSRC_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"\nROOT="\${TMFORGE_GAMES_ROOT:-$HOME/$STUDIO_NAME}"\nDEST="$ROOT/$APP_NAME"\nmkdir -p -- "$ROOT"\nrm -rf -- "$DEST"\ncp -a -- "$SRC_DIR/." "$DEST/"\nprintf 'ติดตั้ง %s แล้วที่: %s\\n' "$APP_NAME" "$DEST"\nprintf 'รันได้ด้วย: %s\\n' "$DEST/run.sh"\n`;
     fs.writeFileSync(path.join(outDir, 'install.sh'), install);
     fs.chmodSync(path.join(outDir, 'install.sh'), 0o755);
     executable = path.join(outDir, 'tma');
-    log('Embedded TMA-Linux runtime');
+    log('Embedded TMA-Linux runtime' + (bundledNode ? ' and Node runtime' : ''));
   } else {
-    const defaultWindowsRuntime = path.join(root, 'tma-windows');
-    const runtime = options.windowsRuntime
-      ? path.resolve(options.windowsRuntime)
-      : (fs.existsSync(path.join(defaultWindowsRuntime, 'tma.exe')) ? defaultWindowsRuntime : root);
+    let runtime;
+    let rootAllowlist = false;
+    if (options.windowsRuntime) {
+      runtime = path.resolve(options.windowsRuntime);
+    } else if (fs.existsSync(path.join(root, 'tma-windows', 'tma.exe'))) {
+      runtime = path.join(root, 'tma-windows');
+    } else if (fs.existsSync(path.join(root, 'tma.exe'))) {
+      runtime = root;
+      rootAllowlist = true;
+    } else {
+      runtime = path.join(root, 'tma-windows');
+    }
     const tmaExe = path.join(runtime, 'tma.exe');
     if (!fs.existsSync(tmaExe)) {
       throw new Error('TMA Windows runtime is missing from this TMG build: ' + tmaExe);
     }
-    // Copy only runtime files so falling back to the TMG-Windows bundle root
-    // does not drag the editor's server/public/TME folders into a game export.
-    for (const file of WINDOWS_RUNTIME_FILES) {
-      copyIfExists(path.join(runtime, file), path.join(outDir, file));
-    }
-    for (const dir of WINDOWS_RUNTIME_DIRS) {
-      copyIfExists(path.join(runtime, dir), path.join(outDir, dir));
+    if (rootAllowlist) {
+      for (const file of WINDOWS_RUNTIME_FILES) {
+        copyIfExists(path.join(runtime, file), path.join(outDir, file));
+      }
+      for (const dir of WINDOWS_RUNTIME_DIRS) {
+        copyIfExists(path.join(runtime, dir), path.join(outDir, dir));
+      }
+    } else {
+      for (const entry of fs.readdirSync(runtime, { withFileTypes: true })) {
+        if (WINDOWS_SKIP.has(entry.name)) continue;
+        copyIfExists(path.join(runtime, entry.name), path.join(outDir, entry.name));
+      }
     }
     const exeName = name + '.exe';
     fs.copyFileSync(tmaExe, path.join(outDir, exeName));

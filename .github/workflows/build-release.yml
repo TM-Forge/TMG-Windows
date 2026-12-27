@@ -21,14 +21,97 @@ jobs:
       - name: Checkout TMG-Windows
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js (build/test tooling)
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Build TMG with released TMA-Windows runtime
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --test tests/docs-markdown.test.cjs tests/json-state-files.cjs tests/project-settings-files.cjs tests/android-key.test.cjs tests/game-export.cjs
+          if ($LASTEXITCODE -ne 0) { throw "core tests failed ($LASTEXITCODE)" }
+          node tests/sound-core.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw "sound core tests failed ($LASTEXITCODE)" }
+          node --test tests/sound-voice-denoiser.test.mjs tests/sound-audio.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw "sound audio tests failed ($LASTEXITCODE)" }
+          node TSL/tests/strict/strict.test.js
+          if ($LASTEXITCODE -ne 0) { throw "TSL strict tests failed ($LASTEXITCODE)" }
+
+      - name: Build TMG with embedded offline runtimes
         shell: pwsh
         run: ./build.ps1
+
+      - name: Verify release zip and offline smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw APP_VERSION).Trim()
+          $zip = Join-Path $env:TMOS_APP_OUTPUT_ROOT "TMG\tmg-$version.zip"
+          if (-not (Test-Path -LiteralPath $zip)) { throw "TMG package missing: $zip" }
+          $out = Join-Path $env:RUNNER_TEMP 'tmg-verify'
+          if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
+          Expand-Archive -LiteralPath $zip -DestinationPath $out -Force
+          $bundle = Get-ChildItem -LiteralPath $out -Directory | Select-Object -First 1
+          if (-not $bundle) { throw 'bundle directory missing from zip' }
+          & ./scripts/verify_bundle.ps1 -Bundle $bundle.FullName
+
+          # Run the server with bundled node.exe only and no system Node on PATH.
+          $env:TMG_PORT = '18765'
+          $env:TMG_HOME = Join-Path $env:RUNNER_TEMP 'tmg-smoke-home'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $proc = Start-Process -FilePath (Join-Path $bundle.FullName 'node.exe') -ArgumentList '"server\server.js"' -WorkingDirectory $bundle.FullName -PassThru -WindowStyle Hidden
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 100; $i++) {
+              try {
+                $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18765/api/health' -TimeoutSec 1
+                if ($r.StatusCode -eq 200) { $ready = $true; break }
+              } catch {}
+              Start-Sleep -Milliseconds 200
+            }
+            if (-not $ready) { throw 'bundled TMG server did not become ready' }
+            $langs = (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18765/api/languages').Content
+            if ($langs -notmatch '"code":"en"' -or $langs -notmatch '"code":"th"') { throw 'language files missing from bundle' }
+            $sound = (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18765/docs/sound.json').Content
+            if ($sound -notmatch 'Note Clip') { throw 'Sound Tool docs missing from bundle' }
+            $api = (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18765/api/tme-api/items').Content
+            if ($api -notmatch '"name":"hitbox"' -or $api -notmatch '"name":"checkhit"') { throw 'TME hitbox/checkhit API missing' }
+          } finally {
+            if ($proc -and -not $proc.HasExited) { & taskkill.exe /PID $proc.Id /T /F | Out-Null }
+          }
+
+          # Native Windows export using only the embedded TMR templates.
+          $nativeWork = Join-Path $env:RUNNER_TEMP 'tmg-native-smoke'
+          if (Test-Path -LiteralPath $nativeWork) { Remove-Item -Recurse -Force -LiteralPath $nativeWork }
+          $project = Join-Path $nativeWork 'project'
+          New-Item -ItemType Directory -Force -Path $project | Out-Null
+          Set-Content -LiteralPath (Join-Path $project '.tmeconfig') -Encoding utf8 -Value '{"native":{"title":"Smoke Game","studioName":"Studio Name","appId":"com.example.smokegame","versionName":"1.0.0","versionCode":1}}'
+          Set-Content -LiteralPath (Join-Path $project 'game.tsl') -Encoding utf8 -Value @(
+            'function update(dt):',
+            '  pass',
+            'function draw():',
+            '  rect(0, 0, 10, 10, "#ff8c00")',
+            'setGame({update: update, draw: draw})',
+            ''
+          )
+          $exporter = Join-Path $nativeWork 'export.cjs'
+          @'
+          const fs = require('fs');
+          const path = require('path');
+          const bundle = process.argv[2];
+          const project = process.argv[3];
+          const { exportNative } = require(path.join(bundle, 'server', 'native', 'export'));
+          const runtimeVersion = fs.readFileSync(path.join(bundle, 'RUNTIME_VERSION'), 'utf8').trim();
+          const result = exportNative(project, 'windows', { root: bundle, runtimeDir: path.join(bundle, 'runtimes', runtimeVersion) });
+          const setup = path.join(result.directory, result.name + '-setup.exe');
+          if (!fs.existsSync(result.executable)) throw new Error('exported exe missing');
+          if (!fs.existsSync(setup)) throw new Error('exported setup.exe missing');
+          console.log(JSON.stringify({ exe: result.executable, setup }));
+          '@ | Set-Content -LiteralPath $exporter -Encoding utf8
+          & (Join-Path $bundle.FullName 'node.exe') $exporter $bundle.FullName $project
+          if ($LASTEXITCODE -ne 0) { throw "native export smoke failed ($LASTEXITCODE)" }
 
       - name: Package release asset
         shell: pwsh
