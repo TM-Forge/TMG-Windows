@@ -36,4 +36,10 @@ $nodeVersion = (Get-Content -Raw -LiteralPath (Join-Path $Bundle 'NODE_VERSION')
 if ($versionOutput -ne "v$nodeVersion") {
   throw "verify_bundle: bundled node.exe is $versionOutput, expected v$nodeVersion"
 }
+$rsaBits = ''
+foreach ($line in Get-Content -LiteralPath (Join-Path $Bundle 'build-settings.conf')) {
+  if ($line -match '^\s*ANDROID_RSA_BITS\s*=\s*([^#\s]+)') { $rsaBits = $Matches[1].Trim(); break }
+}
+if (-not $rsaBits) { $rsaBits = '2048' }
+if ($rsaBits -notin @('2048', '3072', '4096')) { throw "verify_bundle: ANDROID_RSA_BITS must be 2048, 3072 or 4096" }
 Write-Host "verify_bundle: OK ($Bundle, node $versionOutput)"

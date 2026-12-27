@@ -5,6 +5,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $root = $PSScriptRoot
+$rsaBits = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'ANDROID_RSA_BITS' -Default '2048').Trim()
+if ($rsaBits -notin @('2048', '3072', '4096')) { throw "ANDROID_RSA_BITS must be 2048, 3072 or 4096 (got: $rsaBits)" }
 $version = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'APP_VERSION').Trim()
 if (-not $version) { throw 'APP_VERSION is empty in build-settings.conf' }
 $runtimeRequested = (& (Join-Path $root 'scripts\build-settings.ps1') -Key 'RUNTIME_VERSION' -Default 'latest').Trim()
