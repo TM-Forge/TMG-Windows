@@ -87,15 +87,16 @@ jobs:
           if (Test-Path -LiteralPath $nativeWork) { Remove-Item -Recurse -Force -LiteralPath $nativeWork }
           $project = Join-Path $nativeWork 'project'
           New-Item -ItemType Directory -Force -Path $project | Out-Null
-          Set-Content -LiteralPath (Join-Path $project '.tmeconfig') -Encoding utf8 -Value '{"native":{"title":"Smoke Game","studioName":"Studio Name","appId":"com.example.smokegame","versionName":"1.0.0","versionCode":1}}'
-          Set-Content -LiteralPath (Join-Path $project 'game.tsl') -Encoding utf8 -Value @(
-            'function update(dt):',
-            '  pass',
-            'function draw():',
-            '  rect(0, 0, 10, 10, "#ff8c00")',
-            'setGame({update: update, draw: draw})',
-            ''
-          )
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [IO.File]::WriteAllText((Join-Path $project '.tmeconfig'), '{"native":{"title":"Smoke Game","studioName":"Studio Name","appId":"com.example.smokegame","versionName":"1.0.0","versionCode":1}}', $utf8)
+          $tsl = @'
+          function update(dt):
+            pass
+          function draw():
+            rect(0, 0, 10, 10, "#ff8c00")
+          setGame({update: update, draw: draw})
+          '@
+          [IO.File]::WriteAllText((Join-Path $project 'game.tsl'), ($tsl -replace "`r`n", "`n") + "`n", $utf8)
           $exporter = Join-Path $nativeWork 'export.cjs'
           @'
           const fs = require('fs');
