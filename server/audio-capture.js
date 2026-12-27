@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Owner: Time And Time Studio
-// Native microphone capture for the Sound Tool, using the same PipeWire /
-// PulseAudio CLI bridge as TMS (pactl for source discovery, parec for raw PCM).
-// The TMA content shell denies getUserMedia microphone access, so audio is
-// captured by the Node server and streamed to the browser as s16le 48 kHz mono.
+// Native microphone capture for the Sound Tool. Linux uses the PipeWire /
+// PulseAudio CLI bridge (pactl for source discovery, parec for raw PCM);
+// Windows uses the bundled tmg-microphone.exe winmm helper. The TMA content
+// shell denies getUserMedia microphone access, so audio is captured by the
+// Node server and streamed to the browser as s16le 48 kHz mono.
 'use strict';
 
 const { spawn, execFile } = require('node:child_process');
+const path = require('node:path');
 const { promisify } = require('node:util');
 const execFileAsync = promisify(execFile);
+
+const DEFAULT_WINDOWS_HELPER = path.join(__dirname, '..', 'tmg-microphone.exe');
 
 const SAMPLE_RATE = 48000;
 const CHANNELS = 1;
@@ -38,7 +42,26 @@ function pcmLevel(buffer) {
   return Math.sqrt(sum / samples);
 }
 
-function createAudioCapture({ spawnFn = spawn, execFn = execFileAsync } = {}) {
+function decodeWindowsDevices(payload) {
+  let parsed;
+  try { parsed = JSON.parse(String(payload || '').trim() || '[]'); }
+  catch { throw new Error('tmg-microphone returned invalid JSON'); }
+  if (!Array.isArray(parsed)) throw new Error('tmg-microphone returned no device list');
+  return parsed.map((d) => {
+    const index = Number(d && d.index);
+    if (!Number.isInteger(index) || index < 0) return null;
+    const name = String((d && d.name) || '').trim() || `Microphone ${index}`;
+    return { name: String(index), description: name };
+  }).filter(Boolean);
+}
+
+function createAudioCapture({
+  spawnFn = spawn,
+  execFn = execFileAsync,
+  platform = process.platform,
+  helperPath = process.env.TMG_MICROPHONE_HELPER || DEFAULT_WINDOWS_HELPER,
+} = {}) {
+  const isWindows = platform === 'win32';
   let child = null;
   let source = '';
   let chunks = [];
@@ -48,6 +71,12 @@ function createAudioCapture({ spawnFn = spawn, execFn = execFileAsync } = {}) {
   let spawned = null;
 
   async function listSources() {
+    if (isWindows) {
+      const { stdout } = await execFn(helperPath, ['--list'], {
+        timeout: 5000, maxBuffer: 2 * 1024 * 1024,
+      });
+      return decodeWindowsDevices(stdout);
+    }
     const { stdout } = await execFn('pactl', ['-f', 'json', 'list', 'sources'], {
       timeout: 3000, maxBuffer: 2 * 1024 * 1024,
     });
@@ -55,6 +84,11 @@ function createAudioCapture({ spawnFn = spawn, execFn = execFileAsync } = {}) {
   }
 
   async function listMicrophones() {
+    if (isWindows) {
+      const all = await listSources();
+      const sources = all.map(({ name, description }) => ({ name, description }));
+      return { sources, defaultSource: sources.length ? sources[0].name : '' };
+    }
     const [all, defaultSource] = await Promise.all([
       listSources(),
       execFn('pactl', ['get-default-source'], { timeout: 3000 })
@@ -96,7 +130,11 @@ function createAudioCapture({ spawnFn = spawn, execFn = execFileAsync } = {}) {
     await stop();
     resetState();
     const { sources, defaultSource } = await listMicrophones();
-    if (!sources.length) throw new Error('No microphone input source found (PipeWire/PulseAudio required)');
+    if (!sources.length) {
+      throw new Error(isWindows
+        ? 'No microphone input device found (Windows audio capture)'
+        : 'No microphone input source found (PipeWire/PulseAudio required)');
+    }
     let selected = typeof device === 'string' ? device : '';
     if (!selected) selected = defaultSource || sources[0].name;
     if (!sources.some((s) => s.name === selected)) {
@@ -107,10 +145,14 @@ function createAudioCapture({ spawnFn = spawn, execFn = execFileAsync } = {}) {
     }
     let proc;
     try {
-      proc = spawnFn('parec', [
-        '--raw', '--format=s16le', `--rate=${SAMPLE_RATE}`, `--channels=${CHANNELS}`,
-        '--latency-msec=20', `--device=${selected}`,
-      ], { stdio: ['ignore', 'pipe', 'pipe'] });
+      if (isWindows) {
+        proc = spawnFn(helperPath, ['--record', selected], { stdio: ['pipe', 'pipe', 'pipe'] });
+      } else {
+        proc = spawnFn('parec', [
+          '--raw', '--format=s16le', `--rate=${SAMPLE_RATE}`, `--channels=${CHANNELS}`,
+          '--latency-msec=20', `--device=${selected}`,
+        ], { stdio: ['ignore', 'pipe', 'pipe'] });
+      }
     } catch (error) {
       throw new Error('Could not start microphone capture: ' + error.message);
     }
@@ -197,4 +239,4 @@ function createAudioCapture({ spawnFn = spawn, execFn = execFileAsync } = {}) {
   return { listSources, listMicrophones, start, poll, stop, status, stopSync };
 }
 
-module.exports = { createAudioCapture, decodeSources, pcmLevel, SAMPLE_RATE, CHANNELS };
+module.exports = { createAudioCapture, decodeSources, decodeWindowsDevices, pcmLevel, SAMPLE_RATE, CHANNELS };

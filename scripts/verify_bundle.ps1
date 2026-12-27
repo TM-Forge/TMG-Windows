@@ -9,7 +9,7 @@ if (-not (Test-Path -LiteralPath $Bundle -PathType Container)) { throw "verify_b
 $runtimeVersion = (Get-Content -Raw (Join-Path $root 'RUNTIME_VERSION')).Trim()
 $required = @(
   'run-tmg.bat', 'run-tmg.ps1', 'install.bat', 'install.ps1',
-  'tma.exe', 'node.exe', 'node-linux', 'NODE_VERSION', 'RUNTIME_VERSION', 'APP_VERSION',
+  'tma.exe', 'node.exe', 'node-linux', 'tmg-microphone.exe', 'NODE_VERSION', 'RUNTIME_VERSION', 'APP_VERSION',
   'server\server.js', 'server\native\export.js', 'server\native\apksign.js',
   'public\lang\tmg.en', 'public\lang\tmg.th',
   'tool\sound\index.html', 'tool\sound\audio-core.js',

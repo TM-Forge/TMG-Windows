@@ -1652,7 +1652,7 @@ async function refreshMicSources() {
     select.replaceChildren();
     const option = document.createElement('option');
     option.value = '';
-    option.textContent = 'Microphone unavailable (PipeWire/PulseAudio required)';
+    option.textContent = 'Microphone unavailable — check input device and permissions';
     select.appendChild(option);
     console.warn('Could not list microphone inputs:', err.message);
   }

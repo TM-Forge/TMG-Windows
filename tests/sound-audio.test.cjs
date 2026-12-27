@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { createAudioCapture, decodeSources, pcmLevel, SAMPLE_RATE } = require('../server/audio-capture');
+const { createAudioCapture, decodeSources, decodeWindowsDevices, pcmLevel, SAMPLE_RATE } = require('../server/audio-capture');
 
 function fixture() {
   const spawned = [];
@@ -30,7 +30,7 @@ function fixture() {
     spawned.push({ command, args, child });
     return child;
   };
-  const audio = createAudioCapture({ spawnFn, execFn });
+  const audio = createAudioCapture({ spawnFn, execFn, platform: 'linux' });
   return { audio, spawned };
 }
 
@@ -102,12 +102,14 @@ test('rejects unavailable selected source and missing sources', async () => {
   const empty = createAudioCapture({
     execFn: async (_cmd, args) => ({ stdout: args.includes('json') ? '[]' : '' }),
     spawnFn: () => { throw new Error('should not spawn'); },
+    platform: 'linux',
   });
   await assert.rejects(() => empty.start(''), /No microphone input source found/);
 });
 
 test('reports parec spawn failure', async () => {
   const audio = createAudioCapture({
+    platform: 'linux',
     execFn: async (_cmd, args) => ({ stdout: args.includes('json') ? JSON.stringify([{ name: 'mic' }]) : 'mic\n' }),
     spawnFn: () => {
       const child = new EventEmitter();
@@ -129,4 +131,67 @@ test('pcmLevel computes RMS of s16le samples', () => {
   pcm.writeInt16LE(16384, 0);
   pcm.writeInt16LE(-16384, 2);
   assert.ok(Math.abs(pcmLevel(pcm) - 0.5) < 0.001);
+});
+
+test('Windows helper lists devices and streams 48 kHz mono PCM via --record index', async () => {
+  const spawned = [];
+  const calls = [];
+  const execFn = async (command, args) => {
+    calls.push([command, args]);
+    if (args[0] === '--list') {
+      return { stdout: JSON.stringify([{ index: 0, name: 'Built-in Mic' }, { index: 1, name: 'USB Mic "B"' }]) };
+    }
+    throw new Error('unexpected ' + args.join(' '));
+  };
+  const helper = 'C:\\tmg\\tmg-microphone.exe';
+  const spawnFn = (command, args, options) => {
+    const child = new EventEmitter();
+    child.pid = 5151;
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => { child.emit('exit', null, 'SIGTERM'); return true; };
+    spawned.push({ command, args, options, child });
+    return child;
+  };
+  const audio = createAudioCapture({ spawnFn, execFn, platform: 'win32', helperPath: helper });
+  const listed = await audio.listMicrophones();
+  assert.deepEqual(listed.sources, [
+    { name: '0', description: 'Built-in Mic' },
+    { name: '1', description: 'USB Mic "B"' },
+  ]);
+  assert.equal(listed.defaultSource, '0');
+  assert.deepEqual(calls, [[helper, ['--list']]]);
+
+  const started = await audio.start('');
+  assert.equal(started.source, '0');
+  assert.equal(started.sampleRate, SAMPLE_RATE);
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].command, helper);
+  assert.deepEqual(spawned[0].args, ['--record', '0']);
+  assert.deepEqual(spawned[0].options.stdio, ['pipe', 'pipe', 'pipe']);
+  const pcm = Buffer.alloc(960);
+  for (let i = 0; i < 480; i += 1) pcm.writeInt16LE(Math.round(0.25 * 32767), i * 2);
+  spawned[0].child.stdout.write(pcm);
+  const polled = audio.poll();
+  assert.equal(polled.bytes, 960);
+  assert.ok(polled.level > 0.24 && polled.level < 0.26);
+  const stopped = await audio.stop();
+  assert.equal(stopped.bytes, 0);
+  assert.equal(audio.status().active, false);
+});
+
+test('Windows helper validates device JSON and reports no devices', async () => {
+  assert.deepEqual(decodeWindowsDevices('[]'), []);
+  assert.deepEqual(decodeWindowsDevices('[{"index":2,"name":"Line In"}]'), [{ name: '2', description: 'Line In' }]);
+  assert.throws(() => decodeWindowsDevices('not json'), /invalid JSON/);
+  assert.throws(() => decodeWindowsDevices('{}'), /no device list/);
+  const empty = createAudioCapture({
+    platform: 'win32',
+    helperPath: 'tmg-microphone.exe',
+    execFn: async () => ({ stdout: '[]' }),
+    spawnFn: () => { throw new Error('should not spawn'); },
+  });
+  const listed = await empty.listMicrophones();
+  assert.deepEqual(listed, { sources: [], defaultSource: '' });
+  await assert.rejects(() => empty.start(''), /No microphone input device found/);
 });

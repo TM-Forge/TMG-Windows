@@ -24,13 +24,15 @@ TMG-Windows รวมเซิร์ฟเวอร์โปรเจกต์ N
 
 bundle ของ TMG-Windows ฝังทุกอย่างที่ต้องใช้ตอนรันไว้แล้ว:
 
-- `node.exe` (Node.js runtime สำหรับตัว TMG) และ `node-linux` (สำหรับ Export Linux)
+- `node.exe` (Node.js runtime สำหรับตัว TMG), `node-linux` (สำหรับ Export Linux) และ `tmg-microphone.exe` (ตัวจับเสียง Windows ของ Sound Tool)
 - TMA-Windows runtime (`tma.exe` + DLL/resources) สำหรับหน้าต่างแอปและ Export Windows
 - `tma-linux/` สำหรับ Export Linux
 - `runtimes/<version>/` (TMR native templates: Linux, Windows executable, Windows setup stub, Android APK template)
 - `server/`, `public/` (รวมภาษา ฟอนต์ เอกสาร), `tool/` (รวม Sound Tool), `docs/`, `TME/`, `TSL/` และฟอนต์ Kanit ที่ bake แล้ว
 
-ไม่ต้องติดตั้ง Node.js, TMA หรือ template แยก และไม่ต้องต่ออินเทอร์เน็ตในการใช้งานปกติ — ยกเว้นฟีเจอร์ที่ต้องใช้เครือข่ายโดยตรงเช่น Push to GitHub ส่วน microphone capture ใน Sound Tool ยังไม่รองรับบน Windows (ฟีเจอร์อื่นของ Sound Tool ทำงานได้ปกติ)
+ไม่ต้องติดตั้ง Node.js, TMA หรือ template แยก และไม่ต้องต่ออินเทอร์เน็ตในการใช้งานปกติ — ยกเว้นฟีเจอร์ที่ต้องใช้เครือข่ายโดยตรงเช่น Push to GitHub
+
+Sound Tool อัดเสียงผ่าน server-side native capture (ไม่ใช้ browser microphone permission): Linux ใช้ PipeWire/PulseAudio (`pactl`/`parec`) และ Windows ใช้ `tmg-microphone.exe` ที่ฝังมาใน bundle
 
 ## ความต้องการ
 
@@ -84,6 +86,13 @@ workflow ของ GitHub Actions จะรัน unit tests แล้ว build 
 |---|---|---|
 | `TMG_PORT` | `8652` | พอร์ต HTTP ของเซิร์ฟเวอร์ TMG |
 | `TMG_HOME` | `%USERPROFILE%\.tmg-studio` | ตำแหน่งเก็บข้อมูล TMG |
+
+## การแยกชื่อโปรเจกต์
+
+- **TMG** = ชุด Studio ที่รวมทุกอย่าง (editor, server, tools, runtimes, helper) ไว้ใน bundle เดียว
+- **TMR** = native runtime เท่านั้น (TMR templates สำหรับ Export)
+- **TME** = game engine
+- **TSL** = ภาษาและ compiler
 
 ## repo ที่เกี่ยวข้อง
 

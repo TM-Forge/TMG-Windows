@@ -56,6 +56,10 @@ jobs:
           $bundle = Get-ChildItem -LiteralPath $out -Directory | Select-Object -First 1
           if (-not $bundle) { throw 'bundle directory missing from zip' }
           & ./scripts/verify_bundle.ps1 -Bundle $bundle.FullName
+          $micJson = & (Join-Path $bundle.FullName 'tmg-microphone.exe') --list
+          if ($LASTEXITCODE -ne 0) { throw 'tmg-microphone.exe --list failed' }
+          $micParsed = @($micJson | ConvertFrom-Json)
+          Write-Host "tmg-microphone devices: $($micParsed.Count)"
 
           # Run the server with bundled node.exe only and no system Node on PATH.
           $env:TMG_PORT = '18765'
@@ -78,6 +82,8 @@ jobs:
             if ($sound -notmatch 'Note Clip') { throw 'Sound Tool docs missing from bundle' }
             $api = (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18765/api/tme-api/items').Content
             if ($api -notmatch '"name":"hitbox"' -or $api -notmatch '"name":"checkhit"') { throw 'TME hitbox/checkhit API missing' }
+            $micSources = (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18765/api/sound/audio/sources').Content
+            if ($micSources -notmatch '"sources"') { throw 'Sound Tool microphone sources endpoint failed' }
           } finally {
             if ($proc -and -not $proc.HasExited) { & taskkill.exe /PID $proc.Id /T /F | Out-Null }
           }

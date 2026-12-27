@@ -100,6 +100,21 @@ try {
   }
   Copy-Item -Force -LiteralPath (Join-Path $root 'public\favicon.svg') -Destination (Join-Path $stage 'favicon.svg')
 
+  Write-Host 'Building tmg-microphone.exe helper...'
+  $helperSource = Join-Path $root 'helper\tmg-microphone.cs'
+  if (-not (Test-Path -LiteralPath $helperSource)) { throw 'helper\tmg-microphone.cs is missing' }
+  $cscCandidates = @(
+    (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
+    (Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe')
+  )
+  $csc = $cscCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if (-not $csc) { throw 'csc.exe (.NET Framework compiler) was not found' }
+  $helperOut = Join-Path $stage 'tmg-microphone.exe'
+  & $csc /nologo /optimize+ /target:exe "/out:$helperOut" $helperSource
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $helperOut)) {
+    throw "failed to build tmg-microphone.exe ($LASTEXITCODE)"
+  }
+
   & (Join-Path $stage 'node.exe') (Join-Path $root 'scripts\inline_app_branding.cjs') $stage tmg
   if ($LASTEXITCODE -ne 0) { throw 'inline branding failed' }
 
