@@ -119,6 +119,15 @@ try {
     throw "failed to build tmg-microphone.exe ($LASTEXITCODE)"
   }
 
+  Write-Host 'Building run-tmg.exe (GUI launcher, no console window)...'
+  $launcherSource = Join-Path $root 'helper\tmg-launcher.cs'
+  if (-not (Test-Path -LiteralPath $launcherSource)) { throw 'helper\tmg-launcher.cs is missing' }
+  $launcherOut = Join-Path $stage 'run-tmg.exe'
+  & $csc /nologo /optimize+ /target:winexe "/out:$launcherOut" $launcherSource
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $launcherOut)) {
+    throw "failed to build run-tmg.exe ($LASTEXITCODE)"
+  }
+
   & (Join-Path $stage 'node.exe') (Join-Path $root 'scripts\inline_app_branding.cjs') $stage tmg
   if ($LASTEXITCODE -ne 0) { throw 'inline branding failed' }
 
@@ -127,8 +136,8 @@ try {
   if (-not (Test-Path -LiteralPath $setupTemplate)) { throw "TMR Windows setup template missing: $setupTemplate" }
   $setupOut = Join-Path $stage 'setup.exe'
   & (Join-Path $stage 'node.exe') (Join-Path $root 'scripts\build-bundle-setup.cjs') `
-    --template $setupTemplate --out $setupOut --name tmg --title TMG --version $version `
-    --app-id tmg --launcher run-tmg.bat --icon-rgba (Join-Path $root 'packaging\setup-icon.rgba')
+    --template $setupTemplate --out $setupOut --name TMG --title TMG --version $version `
+    --app-id tmg --launcher run-tmg.exe --icon-rgba (Join-Path $root 'packaging\setup-icon.rgba')
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setupOut)) {
     throw "failed to build TMG setup.exe ($LASTEXITCODE)"
   }

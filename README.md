@@ -45,8 +45,8 @@ Sound Tool อัดเสียงผ่าน server-side native capture (ไ�
 
 ```powershell
 .\setup.exe            # ตัวติดตั้ง TME/TSL บน TMR (หน้าตาแบบ TMG/TMA)
-.\install.bat          # โหมด CLI (หรือตั้ง TMFORGE_CLI_INSTALL=1) ติดตั้งไปที่ %USERPROFILE%\TM-Forge\tmg
-& "$env:USERPROFILE\TM-Forge\tmg\run-tmg.bat"
+.\install.bat          # โหมด CLI (หรือตั้ง TMFORGE_CLI_INSTALL=1) ติดตั้งไปที่ %USERPROFILE%\TM-Forge\TMG
+& "$env:USERPROFILE\TM-Forge\TMG\run-tmg.exe"
 ```
 
 `setup.exe` คือตัวติดตั้ง TMG ที่วาดด้วย TME/TSL บน TMR (หน้าตาแบบ TMG/TMA) และสร้างทางลัด `TMG.lnk` บน Desktop และ Start Menu; `install.bat` / `install.ps1` ยังใช้เป็นโหมด CLI ได้ (ตั้ง `TMFORGE_CLI_INSTALL=1` เพื่อข้าม setup.exe)
@@ -54,7 +54,7 @@ Sound Tool อัดเสียงผ่าน server-side native capture (ไ�
 หรือรันจากโฟลเดอร์ bundle โดยตรง:
 
 ```powershell
-.\run-tmg.bat
+.\run-tmg.exe
 ```
 
 ตัว launcher จะเริ่มเซิร์ฟเวอร์ด้วย `node.exe` ที่ฝังใน bundle รอ `/api/health` แล้วเปิดหน้าต่าง `tma.exe` ด้วย `--app-id TMG --size 1280x720 --open-url`
@@ -79,7 +79,7 @@ workflow ของ GitHub Actions จะรัน unit tests แล้ว build 
 - `node.exe` (Node.js runtime ของ TMG) และ `node-linux` (สำหรับ Export Linux)
 - `runtimes/<version>/` TMR native templates
 - `server/`, `public/` (รวม `lang/`, `fonts/`, `docs/`), `tool/` (รวม `sound/`), `docs/`, `TME/`, `TSL/`
-- `run-tmg.bat`, `run-tmg.ps1`, `install.bat`, `install.ps1`
+- `run-tmg.exe` (GUI launcher ไม่มีหน้าต่าง terminal), `run-tmg.bat`, `run-tmg.ps1`, `install.bat`, `install.ps1`
 - `APP_VERSION`, `NODE_VERSION`, `RUNTIME_VERSION`, `LICENSE`, `README.md`, `api.json`, `tsl-api.json`, `favicon.svg`
 
 ## การตั้งค่า

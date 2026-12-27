@@ -1,5 +1,5 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0run-tmg.ps1" %*
+start "" "%~dp0run-tmg.exe" %*
 exit /b %errorlevel%

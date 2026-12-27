@@ -1,8 +1,9 @@
-﻿# Install TMG into %USERPROFILE%\TM-Forge\tmg, replacing any previous copy.
+﻿# Install TMG into %USERPROFILE%\TM-Forge\TMG, replacing any previous copy.
 # Also creates Desktop and Start Menu shortcuts for the installed app.
 $ErrorActionPreference = 'Stop'
 
-$appName = 'tmg'
+$appName = 'TMG'
+$appId = 'tmg'
 $appTitle = 'TMG'
 $source = $PSScriptRoot
 if ((Test-Path -LiteralPath (Join-Path $source 'setup.exe')) -and $env:TMFORGE_CLI_INSTALL -ne '1') {
@@ -41,7 +42,7 @@ function New-TmgShortcut([string]$linkPath) {
   }
   $shell = New-Object -ComObject WScript.Shell
   $shortcut = $shell.CreateShortcut($linkPath)
-  $shortcut.TargetPath = Join-Path $dest 'run-tmg.bat'
+  $shortcut.TargetPath = Join-Path $dest 'run-tmg.exe'
   $shortcut.WorkingDirectory = $dest
   $shortcut.Description = 'TMG - Time Mini Game Studio'
   $icon = Join-Path $dest 'tma.exe'
@@ -62,4 +63,4 @@ if ($programs) {
   Write-Host "เพิ่มทางลัดใน Start Menu แล้วที่: $startMenuLink"
 }
 
-Write-Host "รันได้ด้วย: $(Join-Path $dest 'run-tmg.bat')"
+Write-Host "รันได้ด้วย: $(Join-Path $dest 'run-tmg.exe')"
