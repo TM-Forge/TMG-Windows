@@ -32,7 +32,7 @@ foreach ($dir in @('server', 'public', 'tool', 'TME', 'TSL')) {
 foreach ($stale in @('TME\.git', 'TME\website', 'TME\TSL', 'TME\node_modules', 'TSL\.git', 'TSL\website')) {
   Remove-Item -Recurse -Force -LiteralPath (Join-Path $stage $stale) -ErrorAction SilentlyContinue
 }
-foreach ($file in @('api.json', 'tsl-api.json', 'LICENSE', 'README.md',
+foreach ($file in @('api.json', 'api.en.json', 'api.th.json', 'tsl-api.json', 'tsl-api.en.json', 'tsl-api.th.json', 'LICENSE', 'README.md',
                     'run-tmg.ps1', 'run-tmg.bat', 'install.ps1', 'install.bat')) {
   Copy-Item -Force -LiteralPath (Join-Path $root $file) -Destination (Join-Path $stage $file)
 }
