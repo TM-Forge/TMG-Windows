@@ -18,6 +18,8 @@ $required = @(
   'tool\sound\index.html', 'tool\sound\audio-core.js',
   'docs\SOUND_TOOL.md', 'docs\SOUND_TOOL.th.md', 'docs\NATIVE_EXPORT.md',
   'TME\tme\templates\web\_font\kanit.png', 'TME\tme\templates\web\_font\kanit.js',
+  'TME\tme\templates\web\temf.wasm', 'TME\tme\templates\web\index.html',
+  'TME\tme\src\temf\runtime.js', 'TME\tme\src\build\wasm-bundle.js', 'TSL\src\tslb.js',
   'tma-linux\tma',
   "runtimes\$runtimeVersion\tmr-linux",
   "runtimes\$runtimeVersion\tmr-linux-setup",
@@ -29,6 +31,11 @@ $required = @(
 foreach ($rel in $required) {
   if (-not (Test-Path -LiteralPath (Join-Path $Bundle $rel))) {
     throw "verify_bundle: missing embedded file: $rel"
+  }
+}
+foreach ($removed in @('TME\tme\src\temf\runtime-webgl.js', 'TME\tme\src\temf\runtime-webgpu.js', 'TME\tme\src\build\compact-runtime.js')) {
+  if (Test-Path -LiteralPath (Join-Path $Bundle $removed)) {
+    throw "verify_bundle: legacy TME runtime still bundled: $removed"
   }
 }
 $nodeExe = Join-Path $Bundle 'node.exe'
