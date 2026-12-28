@@ -8,7 +8,6 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const processManager = require('./process');
-const { killProcessTree } = require('./process-tree');
 const perfMonitor = require('./perf-monitor');
 const projectManager = require('./project');
 const projectCreate = require('./project-create');
@@ -297,7 +296,15 @@ function handleRequest(req, res) {
   if (markdownDocs[pathname]) {
     const entry = markdownDocs[pathname];
     try {
-      const markdown = fs.readFileSync(path.join(getRoot(), entry.file), 'utf8');
+      const query = url.parse(req.url, true).query;
+      const lang = typeof query.lang === 'string' ? query.lang.toLowerCase().replace(/[^a-z0-9_-]/g, '') : '';
+      let file = entry.file;
+      if (lang && lang !== 'en') {
+        const dot = file.lastIndexOf('.');
+        const localized = dot > 0 ? file.slice(0, dot) + '.' + lang + file.slice(dot) : file + '.' + lang;
+        if (fs.existsSync(path.join(getRoot(), localized))) file = localized;
+      }
+      const markdown = fs.readFileSync(path.join(getRoot(), file), 'utf8');
       const data = renderMarkdownDocument(markdown, entry.title);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
       res.end(JSON.stringify(data));
@@ -1085,8 +1092,9 @@ route('POST', '/api/tsl/check-all', async (req, res) => {
 
 route('POST', '/api/tme-api/completion', async (req, res) => {
   try {
-    const { project } = await readBody(req);
-    const completionItems = tmeApi.getApiCompletionItems(project || '');
+    const body = await readBody(req);
+    const project = body.project;
+    const completionItems = tmeApi.getApiCompletionItems(project || '', body.lang || requestLanguage(req));
     sendJson(res, 200, { items: completionItems });
   } catch (e) {
     sendError(res, 500, e.message);
@@ -1103,7 +1111,7 @@ route('POST', '/api/tme-api/signature', async (req, res) => {
       return sendError(res, 400, 'Function name is required');
     }
 
-    const signature = tmeApi.getApiSignature(body.project || '', functionName);
+    const signature = tmeApi.getApiSignature(body.project || '', functionName, requestLanguage(req));
     if (!signature) {
       return sendError(res, 404, 'Function not found in API');
     }
@@ -1133,9 +1141,15 @@ route('POST', '/api/tme-api/hover', async (req, res) => {
   }
 });
 
+function requestLanguage(req) {
+  try {
+    const query = url.parse(req.url, true).query;
+    return typeof query.lang === 'string' ? query.lang : '';
+  } catch { return ''; }
+}
 route('GET', '/api/tme-api/items', (req, res) => {
   try {
-    const items = tmeApi.getTmeApiItems();
+    const items = tmeApi.getTmeApiItems(requestLanguage(req));
     sendJson(res, 200, { items });
   } catch (e) {
     sendError(res, 500, e.message);
@@ -1144,7 +1158,7 @@ route('GET', '/api/tme-api/items', (req, res) => {
 
 route('GET', '/api/tsl-api/items', (req, res) => {
   try {
-    const items = tmeApi.getTslApiItems();
+    const items = tmeApi.getTslApiItems(requestLanguage(req));
     sendJson(res, 200, { items });
   } catch (e) {
     sendError(res, 500, e.message);
@@ -1304,7 +1318,7 @@ route('POST', '/api/game/start', async (req, res) => {
     // Kill any previous in-progress build for this project before starting a new one.
     const prevBuild = gameBuildProcesses.get(project);
     if (prevBuild) {
-      try { killProcessTree(prevBuild); } catch (e) { /* already dead */ }
+      try { prevBuild.kill(); } catch (e) { /* already dead */ }
       gameBuildProcesses.delete(project);
     }
 
@@ -1349,7 +1363,7 @@ route('POST', '/api/game/stop', async (req, res) => {
     // Kill an in-progress build for this project.
     const buildProc = gameBuildProcesses.get(project);
     if (buildProc) {
-      try { killProcessTree(buildProc); stopped = true; } catch (e) { /* already dead */ }
+      try { buildProc.kill(); stopped = true; } catch (e) { /* already dead */ }
       gameBuildProcesses.delete(project);
     }
 
