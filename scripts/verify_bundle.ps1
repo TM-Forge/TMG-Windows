@@ -10,7 +10,7 @@ $runtimeVersion = (Get-Content -Raw -LiteralPath (Join-Path $Bundle 'RUNTIME_VER
 if (-not $runtimeVersion) { throw 'verify_bundle: RUNTIME_VERSION is empty in bundle' }
 $required = @(
   'run-tmg.exe', 'run-tmg.bat', 'run-tmg.ps1', 'install.bat', 'install.ps1', 'setup.exe', 'build-settings.conf',
-  'tma.exe', 'node.exe', 'node-linux', 'tmg-microphone.exe', 'vulkan-1.dll', 'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'NODE_VERSION', 'RUNTIME_VERSION', 'APP_VERSION',
+  'tma.exe', 'favicon.ico', 'node.exe', 'node-linux', 'tmg-microphone.exe', 'vulkan-1.dll', 'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'NODE_VERSION', 'RUNTIME_VERSION', 'APP_VERSION',
   'server\server.js', 'server\native\export.js', 'server\native\apksign.js',
   'public\lang\tmg.en', 'public\lang\tmg.th',
   'public\usage-docs.th.html', 'public\docs\tsl.th.json', 'public\docs\tme.th.json',

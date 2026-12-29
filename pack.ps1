@@ -117,6 +117,10 @@ try {
   [IO.File]::WriteAllText((Join-Path $stage 'RUNTIME_VERSION'), "$runtimeVersion`n", $utf8NoBom)
   [IO.File]::WriteAllText((Join-Path $stage 'NODE_VERSION'), "$nodeVersion`n", $utf8NoBom)
   Copy-Item -Force -LiteralPath (Join-Path $root 'public\favicon.svg') -Destination (Join-Path $stage 'favicon.svg')
+  $icoPath = Join-Path $root 'public\favicon.ico'
+  if (Test-Path -LiteralPath $icoPath) {
+    Copy-Item -Force -LiteralPath $icoPath -Destination (Join-Path $stage 'favicon.ico')
+  }
 
   Write-Host 'Building tmg-microphone.exe helper...'
   $helperSource = Join-Path $root 'helper\tmg-microphone.cs'
@@ -137,7 +141,12 @@ try {
   $launcherSource = Join-Path $root 'helper\tmg-launcher.cs'
   if (-not (Test-Path -LiteralPath $launcherSource)) { throw 'helper\tmg-launcher.cs is missing' }
   $launcherOut = Join-Path $stage 'run-tmg.exe'
-  & $csc /nologo /optimize+ /target:winexe "/out:$launcherOut" $launcherSource
+  $launcherIcon = Join-Path $root 'public\favicon.ico'
+  if (Test-Path -LiteralPath $launcherIcon) {
+    & $csc /nologo /optimize+ /target:winexe "/out:$launcherOut" "/win32icon:$launcherIcon" $launcherSource
+  } else {
+    & $csc /nologo /optimize+ /target:winexe "/out:$launcherOut" $launcherSource
+  }
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $launcherOut)) {
     throw "failed to build run-tmg.exe ($LASTEXITCODE)"
   }

@@ -86,6 +86,8 @@ if (Test-TmgHealth $port) {
 $exitCode = 0
 try {
   $tmaArgs = @('--app-id', 'TMG', '--size', '1280x720', '--open-url', $serverUrl)
+  $iconFile = Join-Path $root 'favicon.ico'
+  if (Test-Path -LiteralPath $iconFile) { $tmaArgs += @('--icon', $iconFile) }
   $tmaProcess = Start-Process -FilePath $tma -ArgumentList $tmaArgs -WorkingDirectory $root -PassThru
   $tmaProcess.WaitForExit()
   $exitCode = $tmaProcess.ExitCode

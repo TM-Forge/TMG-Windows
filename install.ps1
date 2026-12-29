@@ -45,7 +45,8 @@ function New-TmgShortcut([string]$linkPath) {
   $shortcut.TargetPath = Join-Path $dest 'run-tmg.exe'
   $shortcut.WorkingDirectory = $dest
   $shortcut.Description = 'TMG - Time Mini Game Studio'
-  $icon = Join-Path $dest 'tma.exe'
+  $icon = Join-Path $dest 'favicon.ico'
+  if (-not (Test-Path -LiteralPath $icon)) { $icon = Join-Path $dest 'tma.exe' }
   if (Test-Path -LiteralPath $icon) { $shortcut.IconLocation = "$icon,0" }
   $shortcut.Save()
 }

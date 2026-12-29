@@ -214,7 +214,10 @@ static class TmgLauncher
             int exitCode = 0;
             try
             {
-                var tmaPsi = new ProcessStartInfo(tma, "--app-id TMG --size 1280x720 --open-url http://127.0.0.1:" + foundPort + "/");
+                string tmaArgs = "--app-id TMG --size 1280x720 --open-url http://127.0.0.1:" + foundPort + "/";
+                string iconFile = Path.Combine(Root, "favicon.ico");
+                if (File.Exists(iconFile)) tmaArgs += " --icon \"" + iconFile + "\"";
+                var tmaPsi = new ProcessStartInfo(tma, tmaArgs);
                 tmaPsi.WorkingDirectory = Root;
                 tmaPsi.UseShellExecute = false;
                 using (var tmaProcess = Process.Start(tmaPsi))
